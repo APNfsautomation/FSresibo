@@ -1,6 +1,6 @@
 # AI Context
 
-> Release snapshot (2026-11-06): v3.7.1 is prepared as a production release candidate containing UAT-accepted Issues #56 and #58. Production remains v3.7.0; nothing is merged or published. For current release status and gates see `12_Release_Notes_v3.7.1.md`; older release descriptions below are historical.
+> Release snapshot (2026-12-15): v3.8.1 is the prepared production release candidate; production remains v3.7.1 until the gated release is completed. Receipt On Hold and visual refinements were PO-accepted in UAT; formal Encoding advanced-filter acceptance is deferred to monitored production use. See `16_Release_Notes_v3.8.1.md` for exact evidence, migration, backup and release gates. Earlier release descriptions below are historical.
 
 | Field | Value |
 |-------|-------|
