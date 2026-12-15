@@ -1,6 +1,6 @@
 # Regression Coverage Matrix and Evidence Map
 
-> Release snapshot (2026-11-06): v3.7.1 contains Product Owner-accepted UAT Issues #56 and #58, reviewed source b50fdaf. Release PR targeting main and CI are separate from those UAT acceptances. Earlier 3.6.0 checkpoint and topology descriptions below are historical; current gates are in `12_Release_Notes_v3.7.1.md`.
+> Release snapshot (2026-12-15): v3.8.1 is the prepared production release candidate; production remains v3.7.1 until the gated release is completed. Receipt On Hold and visual refinements were PO-accepted in UAT; formal Encoding advanced-filter acceptance is deferred to monitored production use. See `16_Release_Notes_v3.8.1.md` for exact evidence, migration, backup and release gates. Earlier release descriptions below are historical.
 
 Checkpoint: CP10-C3E-5 (Issue #26). Build under review: `FSResibo v3.6.0-beta.1` on `claude/ui-ux-refinement` at `2b1268c` plus this checkpoint's tests and documentation. **Release update (Stage 4B, 2026-10-26):** the release candidate carries version `3.6.0`; the rows below keep their checkpoint-time evidence, and the release-time status is in section 10.
 
