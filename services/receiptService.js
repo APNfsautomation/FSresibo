@@ -32,6 +32,7 @@ export function fromDatabaseReceipt(receipt) {
     updatedAt: receipt.updated_at ?? '',
     status: receipt.status ?? '',
     isOnHold: receipt.is_on_hold === true,
+    receivedTransferId: receipt.received_transfer_id ?? null,
     ...expenseFieldsFromDatabase(receipt)
   };
 }
