@@ -10,6 +10,7 @@
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="auth.css" />
+    <link rel="stylesheet" href="ui/studio.css" />
   </head>
   <body>
     <section class="auth-shell" id="authView" hidden>
@@ -71,6 +72,14 @@
         </div>
       </aside>
       <div class="application-content">
+        <header class="studioBar">
+          <div class="studioLogo"><i></i><span></span></div>
+          <nav class="studioNav" aria-label="Workspaces"></nav>
+          <span class="environment"></span>
+          <button id="modeSwitch" type="button" aria-label="Toggle light and dark mode"></button>
+          <button id="bell" type="button" aria-label="Review transfers" aria-haspopup="dialog"><b hidden></b></button>
+          <details class="accountMenu"><summary>Account</summary></details>
+        </header>
 
       <div role="status" aria-live="polite"><button class="transfer-notice" id="transferNotice" type="button" hidden></button></div>
       <div class="receipts-bar" id="receiptsBar">
@@ -230,6 +239,7 @@
               <p id="optimizationRangeValidation" class="toolbar-validation" role="alert" hidden></p>
               <p id="optimizationHiddenSelected" class="hidden-selected" aria-live="polite" hidden></p>
             </div>
+            <div class="ledgerHead" aria-hidden="true"><span>Store</span><span>Receipt date</span><span>Invoice no.</span><span>Amount</span><span></span></div>
             <div id="optimizationReceiptList" class="optimization-receipt-list" aria-live="polite"></div>
           </section>
         </div>
@@ -338,6 +348,7 @@
       <article class="optimization-receipt-card">
         <input class="manual-select" type="checkbox" hidden />
         <div class="compact-receipt-details"><strong class="compact-store">Store not set</strong><span class="compact-date">Date not set</span></div>
+        <span class="invoiceCell"></span>
         <strong class="compact-amount">₱0.00</strong>
         <div class="compact-status-slot"><span class="compact-status" hidden>Consumed</span><span class="compact-hold-status" hidden>On Hold</span><span class="selected-badge" hidden>Selected</span></div>
         <button class="ghost compact-edit" type="button">Edit</button><button class="secondary compact-restore" type="button" hidden>Mark Available</button>
