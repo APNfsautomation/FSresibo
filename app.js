@@ -21,6 +21,8 @@ import { createApplicationWorkspaces } from './ui/applicationWorkspaces.js';
 import { createThemeController } from './ui/themeController.js';
 
 const elements = {
+  transferDialog: document.querySelector('#transferDialog'), transferSelected: document.querySelector('#transferSelected'),
+  manualTransferSelected: document.querySelector('#manualTransferSelected'),
   list: document.querySelector('#receiptList'), template: document.querySelector('#receiptTemplate'), target: document.querySelector('#targetAmount'),
   calculate: document.querySelector('#calculate'), optimizationStrategy: document.querySelector('#optimizationStrategy'), optimizationStrategyHelper: document.querySelector('#optimizationStrategyHelper'), saveDraft: document.querySelector('#saveDraft'),
   clearAll: document.querySelector('#clearAll'), receiptCount: document.querySelector('#receiptCount'), receiptStatusFilter: document.querySelector('#receiptStatusFilter'), encodingAmountCompartment: document.querySelector('#encodingAmountCompartment'), availableTotal: document.querySelector('#availableTotal'), availableCount: document.querySelector('#availableCount'), encodingUnsavedIndicator: document.querySelector('#encodingUnsavedIndicator'),

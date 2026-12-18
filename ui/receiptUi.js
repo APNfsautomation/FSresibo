@@ -19,6 +19,9 @@ import { formatTinForDisplay } from '../domain/tinFormat.js';
 import { classificationOptions, expenseAccountOptions, expenseFieldLabels, isClassification, isExpenseAccount } from '../domain/expenseClassification.js';
 import { createReceiptExportRunner, preflightExport, preflightMessage, snapshotProblemMessage, unsavedValuesNotice } from './receiptExport.js';
 
+import { createTransferUi } from './transferUi.js';
+import { validateTransfer } from '../services/transferService.js';
+
 const draftKey = 'receipt-match-draft-v2';
 const money = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 const dateFormatter = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' });
@@ -312,7 +315,7 @@ export function combineStoreProfiles(sharedProfiles, historyProfiles) {
   return [...shared, ...historyProfiles.filter(profile => !sharedIds.has(identity(profile))).map(profile => ({ ...profile, source: 'history', normalizedStore: profile.normalizedStore || normalizeStoreText(profile.store) }))];
 }
 
-export function createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
+export function createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, transferService, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
   let currentUser;
   // The optimizer result: { entries: [{ dbId, receiptId, label, used }] } in export order, or null. Saved receipts are identified by database id.
   // An unsaved draft has no id yet: it is kept (by its receipt number) so export can explain why it is blocked instead of silently dropping it.
@@ -556,6 +559,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       amountCents: amountValue ? toCents(amountValue) : null,
       status: normalizeReceiptStatus(row.dataset.receiptStatus),
       onHold: receiptOnHold(row),
+      transferred: Boolean(row.dataset.receivedTransferId),
       open: row.open,
       outsideRange: row.classList.contains('is-outside-range'),
       outsideFilters: row.dataset.encodingOutsideExtraFilters === '1',
@@ -564,6 +568,13 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   };
   const receiptStatus = row => normalizeReceiptStatus(row.dataset.receiptStatus);
   const receiptOnHold = row => row.dataset.receiptOnHold === '1';
+  const addTransferBadge = container => {
+    const badge = document.createElement('span');
+    badge.className = 'transfer-origin';
+    badge.textContent = 'Transferred';
+    badge.title = 'Received by transfer. See Transfers for the sender and date.';
+    container.prepend(badge);
+  };
   const refreshSummary = row => {
     const id = row.dataset.receiptId || '1';
     const store = row.querySelector('.receipt-store').value.trim() || 'Store not set';
@@ -572,11 +583,14 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const summaryStore = row.querySelector('.summary-store');
     summaryStore.textContent = store;
     summaryStore.title = store;
+    if (row.dataset.receivedTransferId) addTransferBadge(summaryStore);
     row.querySelector('.summary-amount').textContent = format(amount);
     refreshSummaryAccessibleName(row);
   };
   const updateExportAction = () => {
     const count = selection ? selection.entries.length : 0;
+    if (elements.transferSelected) elements.transferSelected.disabled = count === 0;
+    if (elements.manualTransferSelected) elements.manualTransferSelected.disabled = manualIds.length === 0;
     elements.exportSelected.disabled = count === 0;
     elements.exportSelected.textContent = `Export Selected (${count})`;
     if (elements.manualExportSelected) {
@@ -912,6 +926,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       card.querySelector('.compact-hold-status').hidden = !held;
       card.classList.toggle('is-on-hold', held);
       card.querySelector('.compact-store').textContent = entry.receipt.store.trim() || 'Store not set';
+      if (entry.row.dataset.receivedTransferId) addTransferBadge(card.querySelector('.compact-store'));
       card.querySelector('.compact-date').textContent = formatDate(entry.receipt.receiptDate);
       // A blank amount is shown as "No amount" in Manual Selection (it is valid there and must never look like zero).
       card.querySelector('.compact-amount').textContent = manualMode && parseMoneyAmount(entry.receipt.amount).blank ? 'No amount' : format(entry.amount);
@@ -1122,6 +1137,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     makeTemplateIdsUnique(row, `receipt-${++receiptDomSequence}`);
     installReceiptSummaryTooltips(row);
     if (values.dbId) row.dataset.receiptDbId = values.dbId;
+    if (values.receivedTransferId) row.dataset.receivedTransferId = values.receivedTransferId;
     if (values.updatedAt) row.dataset.receiptUpdatedAt = values.updatedAt;
     row.dataset.receiptStatus = normalizeReceiptStatus(values.status);
     row.dataset.receiptOnHold = values.isOnHold === true ? '1' : '0';
@@ -1813,6 +1829,77 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     refreshOptimizationCards();
     setManualFeedback(`${snapshotProblemMessage(problems, { stage, mode: 'manual' })}${note ? ` ${note}` : ''}`, 'warning');
   };
+  const transferBusy = () => savePending || editSavePending || exportReviewPending || exportPending ||
+    Boolean(exportSession || calculationRun || importPending) || !elements.editModal.hidden;
+  const removeTransferred = ids => {
+    const removed = new Set(ids);
+    for (const row of [...elements.list.children]) {
+      if (removed.has(row.dataset.receiptDbId)) row.remove();
+    }
+    storeSourceReceipts = storeSourceReceipts.filter(item => !removed.has(item.dbId));
+    rebuildStoreProfiles();
+    setManualIds(manualIds.filter(id => !removed.has(id)));
+    clearSelection();
+    showEmpty();
+    refreshReceiptIds();
+    refreshEncodingCards();
+    refreshOptimizationCards();
+  };
+  const transferSelection = () => {
+    const source = exportSource();
+    const generation = sessionGeneration;
+    if (transferBusy() || !source) return setExportFeedback('Finish the current operation and select saved receipts first.', 'warning');
+    if (!preflightSelection().ok) return setExportFeedback('Save any edits and select only Available receipts that are not On Hold.', 'warning');
+    const reference = savedReceiptsById();
+    const entries = exportEntries();
+    let rows;
+    try { rows = validateTransfer(entries, reference, entries.map(entry => reference.get(entry.dbId)).filter(Boolean)); }
+    catch (error) { return setExportFeedback(error.message, 'warning'); }
+    return {
+      rows,
+      current: () => sessionGeneration === generation && source === exportSource() && !transferBusy() &&
+        preflightSelection().ok && rows.every(row => savedReceiptsById().get(row.dbId)?.updatedAt === row.updatedAt),
+      remove: () => removeTransferred(rows.map(row => row.dbId))
+    };
+  };
+  const reconcileTransfers = async (ids, current) => {
+    if (transferBusy()) return false;
+    const generation = sessionGeneration;
+    const found = new Map();
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = await receiptService.loadReceiptsByIds(ids.slice(i, i + 50));
+      if (!current() || generation !== sessionGeneration || transferBusy()) return false;
+      for (const row of chunk) found.set(row.dbId, row);
+    }
+    const existing = new Map([...elements.list.children].map(row => [row.dataset.receiptDbId, row]));
+    const removed = [];
+    let added = false;
+    for (const id of ids) {
+      const row = existing.get(id);
+      const saved = found.get(id);
+      if (!saved && row) {
+        if (unsavedKind(row)) {
+          setFeedback(elements.encodingFeedback, 'A transferred receipt has local edits. Copy those edits before refreshing. The original is locked.', 'warning');
+          knownMissingIds.add(id);
+          continue;
+        }
+        removed.push(id);
+      } else if (saved && !row) {
+        knownMissingIds.delete(id);
+        upsertStoreSourceReceipt(saved);
+        addReceipt(saved, { refresh: false });
+        added = true;
+      } else if (saved && row && !unsavedKind(row)) {
+        if (saved.receivedTransferId) row.dataset.receivedTransferId = saved.receivedTransferId;
+        applySavedToScreen(saved);
+      }
+    }
+    if (removed.length || added) removeTransferred(removed);
+    return true;
+  };
+  const transfers = elements.transferDialog?.showModal ? createTransferUi({
+    dialog: elements.transferDialog, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
+  }) : null;
   const openExportConfirmation = async () => {
     if (exportPending || exportReviewPending) return;
     const source = exportSource();
@@ -2077,6 +2164,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     // Every sign-in is a new session (the same account again included). Whatever an earlier session left on screen is wiped first, and an earlier session's late
     // answers (its load, its Company Directory list, its legacy import) are stale: they render nothing and say nothing under the next account (Issue #27, AUTH-10).
     async loadForUser(user) {
+      transfers?.stop();
       cancelCalculation();
       resetSaveState();
       const generation = ++sessionGeneration;
@@ -2104,6 +2192,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       restoreActiveStrategy();
       showEmpty();
       setWorkspace('encoding');
+      transfers?.start(user);
     },
     consumeLegacyWorkspace() {
       const key = workspaceStorageKey();
@@ -2116,7 +2205,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     },
     setWorkspace,
     setModuleVisible,
-    clearForLogout() { cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; encodingFilterState = defaultEncodingFilterState(); clearTimeout(encodingSearchDebounce); elements.encodingMoreFilters.open = false; syncEncodingFilterControls(); storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
+    clearForLogout() { transfers?.stop(); cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; encodingFilterState = defaultEncodingFilterState(); clearTimeout(encodingSearchDebounce); elements.encodingMoreFilters.open = false; syncEncodingFilterControls(); storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
     importLegacyDraft,
     start() {
       renderEncodingAmountCompartmentOptions();

@@ -1,5 +1,7 @@
 # Regression Coverage Matrix and Evidence Map
 
+> v3.9.0 UAT — Receipt Transfer checks are tracked in [the UAT checklist](17_Receipt_Transfers_UAT.md).
+
 > Release snapshot (2026-11-06): v3.7.1 contains Product Owner-accepted UAT Issues #56 and #58, reviewed source b50fdaf. Release PR targeting main and CI are separate from those UAT acceptances. Earlier 3.6.0 checkpoint and topology descriptions below are historical; current gates are in `12_Release_Notes_v3.7.1.md`.
 
 Checkpoint: CP10-C3E-5 (Issue #26). Build under review: `FSResibo v3.6.0-beta.1` on `claude/ui-ux-refinement` at `2b1268c` plus this checkpoint's tests and documentation. **Release update (Stage 4B, 2026-10-26):** the release candidate carries version `3.6.0`; the rows below keep their checkpoint-time evidence, and the release-time status is in section 10.
@@ -175,7 +177,7 @@ Each citation names a test file in backticks, then › and the start of a test t
 | ID | Expected result | Automated evidence | Gap / disposition | Live PO UAT |
 |---|---|---|---|---|
 | SEC-01 | Every table enables row level security, nothing is granted to anon, and every policy is owner-scoped or an active shared-profile read. (S) | `crossModuleRegression.test.mjs` › "SEC-1: every table created by the migrations enables row level security" | Migration 001 (receipts) had no static test before this checkpoint. | NOT RUN |
-| SEC-02 | No migration defines a privileged (security definer) function. (S) | `crossModuleRegression.test.mjs` › "SEC-2: no migration defines a privileged" | None | NOT RUN |
+| SEC-02 | Public RPCs use invoker privileges. Only the access-checked private transfer implementation can move ownership. (S) | `crossModuleRegression.test.mjs` › "SEC-2: only the isolated transfer implementation can move ownership" | None | NOT RUN |
 | SEC-03 | Monthly Filing and shared-store migrations keep owner or active-read access. (S) | `monthlyFilingMigration.test.mjs` › "Monthly Filing migration provides authenticated ownership CRUD and no broad anon grant"; `sharedStoreMigration.test.mjs` › "shared-store migration creates a normalized company reference table with quality and duplicate protections" | None | NOT RUN |
 | SEC-04 | A malformed non-blank amount can never become NULL or zero in either service. (A) | `moneyAmount.test.mjs` › "no malformed non-blank amount can silently become NULL or zero in either service" | None | NOT RUN |
 | SEC-05 | Cross-user transaction separation holds on the hosted database. | none for this build | **Unverified for this build.** `01_Architecture.md` records live two-user RLS validation at Milestones 3.4 and 3.5; no artifact is stored in the repository and it was not re-run on the current UAT build. | NOT RUN |

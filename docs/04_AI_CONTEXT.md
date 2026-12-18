@@ -1,5 +1,7 @@
 # AI Context
 
+> v3.9.0 UAT — Receipt Transfer checks are tracked in [the UAT checklist](17_Receipt_Transfers_UAT.md).
+
 > Release snapshot (2026-11-06): v3.7.1 is prepared as a production release candidate containing UAT-accepted Issues #56 and #58. Production remains v3.7.0; nothing is merged or published. For current release status and gates see `12_Release_Notes_v3.7.1.md`; older release descriptions below are historical.
 
 | Field | Value |

@@ -12,7 +12,7 @@ globalThis.Option = class { constructor(label, value) { this.label = label; this
 export const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 // viaServiceMapping: every read goes through the REAL receipt service mapper (database row shape in, application receipt out), so a status the service
 // rewrites or drops is visible to the UI exactly as in production. The default keeps handing the UI ready-made receipts.
-export async function receiptFixture({ loaded = [], confirm = async () => true, modalFocus = null, viaServiceMapping = false, scan = null, latencyMs = 0, poolOptimizer, sharedStoreList = async () => [], sharedStore = null } = {}) {
+export async function receiptFixture({ transferService, loaded = [], confirm = async () => true, modalFocus = null, viaServiceMapping = false, scan = null, latencyMs = 0, poolOptimizer, sharedStoreList = async () => [], sharedStore = null } = {}) {
   storage.clear(); // toolbar filters are kept in session storage per user: every fixture starts from a clean browser session
   globalThis.window = { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout };
   globalThis.matchMedia = () => ({ matches: false });
@@ -25,6 +25,7 @@ export async function receiptFixture({ loaded = [], confirm = async () => true, 
       addEventListener(name, listener) { (self.listeners[name] ??= []).push(listener); },
       emit(name, event = {}) { return Promise.all((self.listeners[name] ?? []).map(listener => listener({ currentTarget: self, target: self, preventDefault() {}, ...event }))); },
       setAttribute(name, value) { self.attrs[name] = String(value); }, getAttribute: name => self.attrs[name] ?? null, removeAttribute(name) { delete self.attrs[name]; },
+      prepend(...nodes) { self.children.unshift(...nodes); },
       append(...nodes) { self.children.push(...nodes); }, replaceChildren(...nodes) { self.children = nodes; },
       focus(options) { focusLog.push(self); state.activeElement = self; }, scrollIntoView() {}, closest: () => null, contains: () => false, querySelectorAll: () => [], querySelector: () => null,
       ...extra
@@ -45,6 +46,12 @@ export async function receiptFixture({ loaded = [], confirm = async () => true, 
     receiptStatusFilter: node({ value: 'available' }), optimizationSort: node({ value: 'default' }), optimizationStrategy: node({ value: optimizationStrategies.closest }), encodingAmountCompartment: node({ value: 'all' })
   };
   const elements = new Proxy(overrides, { get: (target, key) => key in target ? target[key] : (target[key] = node()) });
+  if (transferService) {
+    document.getElementById = key => elements[key];
+    elements.transferDialog.showModal = () => { elements.transferDialog.open = true; };
+    elements.transferDialog.close = () => { elements.transferDialog.open = false; void elements.transferDialog.emit('close'); };
+    elements.transferForm.reset = () => { elements.transferEmail.value = elements.transferPassword.value = ''; };
+  }
   const calls = { create: [], update: [], hold: [], consume: [], download: [], snapshot: [], load: [] }; let sequence = 0; let clock = 0;
   // An in-memory receipts table. Tests change `db` directly to simulate another session, and set `fails.*` to inject failures.
   const stamp = () => `2026-10-18T00:00:${String(++clock).padStart(2, '0')}Z`;
@@ -100,7 +107,7 @@ export async function receiptFixture({ loaded = [], confirm = async () => true, 
     }
   };
   elements.exportConfirmModal.hidden = true; elements.editModal.hidden = true;
-  const ui = createReceiptUi({ elements, findBest, optimizationStrategies, toCents: value => Math.round(Number(String(value || 0).replace(/[^0-9.]/g, '')) * 100), scanPrintedDetails: scan ?? (async () => ({})), downloadSelectedReceipts: receipts => { if (fails.download) throw fails.download; calls.download.push(receipts.map(item => ({ ...item }))); fails.afterDownload?.(); }, receiptService, sharedStoreService: sharedStore ?? { listActiveSharedStores: sharedStoreList }, confirmAction: confirm, modalFocus, ...(poolOptimizer ? { poolOptimizer } : {}) });
+  const ui = createReceiptUi({ elements, transferService, findBest, optimizationStrategies, toCents: value => Math.round(Number(String(value || 0).replace(/[^0-9.]/g, '')) * 100), scanPrintedDetails: scan ?? (async () => ({})), downloadSelectedReceipts: receipts => { if (fails.download) throw fails.download; calls.download.push(receipts.map(item => ({ ...item }))); fails.afterDownload?.(); }, receiptService, sharedStoreService: sharedStore ?? { listActiveSharedStores: sharedStoreList }, confirmAction: confirm, modalFocus, ...(poolOptimizer ? { poolOptimizer } : {}) });
   ui.start(); await ui.loadForUser({ id: 'user-1' });
   const rows = () => list.children;
   const field = (row, name) => row.part(`.receipt-${name}`);
