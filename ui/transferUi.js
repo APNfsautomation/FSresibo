@@ -11,7 +11,7 @@ const node = (tag, text, className) => {
   return element;
 };
 
-export function createTransferUi({ dialog, selection, reconcile, service = createTransferService() }) {
+export function createTransferUi({ dialog, center, selection, reconcile, service = createTransferService() }) {
   const byId = id => document.getElementById(id);
   const inbox = byId('transferInbox'), notice = byId('transferNotice'), title = byId('transferTitle');
   const form = byId('transferForm'), password = byId('transferPassword'), email = byId('transferEmail');
@@ -46,8 +46,13 @@ export function createTransferUi({ dialog, selection, reconcile, service = creat
   };
   const renderHistory = () => {
     history.replaceChildren();
+    const review = center?.render(history, batches, () => {
+      report('');
+      renderHistory();
+    });
+    if (review && !review.current) return;
     if (!batches.length) history.append(node('p', 'No transfers yet.'));
-    for (const batch of batches) {
+    for (const batch of review ? [review.current] : batches) {
       const card = node('article', '', 'transfer-card');
       const header = node('div', '', 'transfer-line');
       header.append(node('strong', (batch.incoming ? 'From ' : 'To ') + batch.peer),
@@ -79,7 +84,8 @@ export function createTransferUi({ dialog, selection, reconcile, service = creat
         choose();
         card.append(actions);
       }
-      history.append(card);
+      (review?.detail ?? history).append(card);
+      if (review) details.open = true;
     }
   };
   const update = async (force = false) => {
@@ -115,11 +121,13 @@ export function createTransferUi({ dialog, selection, reconcile, service = creat
     report('');
     draft = sending ? selection() : null;
     if (sending && !draft) return;
-    title.textContent = sending ? 'Transfer receipts' : 'Transfers';
+    center?.reset();
+    title.textContent = sending ? 'Transfer receipts' : 'Transfer Center';
     form.hidden = !sending;
     history.hidden = refresh.hidden = sending;
     if (sending) {
       const { count, validCents, withoutAmount } = summarizeAmounts(draft.rows);
+      submit.textContent = 'Send ' + label(count);
       byId('transferTotal').textContent = label(count) + ' · ' + pesos.format(validCents / 100) +
         (withoutAmount ? ' · ' + withoutAmount + ' without amount' : '');
       renderItems(list, draft.rows.map(row => ({ ...row, date: row.receiptDate })));
@@ -167,7 +175,8 @@ export function createTransferUi({ dialog, selection, reconcile, service = creat
       list.replaceChildren();
       form.hidden = true;
       history.hidden = refresh.hidden = false;
-      title.textContent = 'Transfers';
+      center?.reset(true);
+      title.textContent = 'Transfer Center';
       report(label(result.count) + ' sent. Waiting for acceptance.');
       renderHistory();
     } catch (error) { if (token === view) report(error.message, true); }
@@ -189,6 +198,7 @@ export function createTransferUi({ dialog, selection, reconcile, service = creat
     clearInterval(timer);
     user = previous = undefined;
     batches = [];
+    center?.reset();
     lock(false);
     if (dialog.open) dialog.close();
     resetDialog();

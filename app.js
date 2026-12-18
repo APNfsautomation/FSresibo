@@ -18,6 +18,7 @@ import { createReceiptUi } from './ui/receiptUi.js';
 import { createMonthlyFilingUi } from './ui/monthlyFilingUi.js';
 import { createQuickOptimizerUi } from './ui/quickOptimizerUi.js';
 import { createApplicationWorkspaces } from './ui/applicationWorkspaces.js';
+import { initStudio } from './ui/studio.js';
 import { createThemeController } from './ui/themeController.js';
 
 const elements = {
@@ -70,7 +71,8 @@ const authElements = {
 void supabaseConfig;
 const modalFocus = createModalFocus();
 const confirmationDialog = createConfirmationDialog({ modal: elements.confirmationModal, backdrop: elements.confirmationBackdrop, title: elements.confirmationTitle, message: elements.confirmationMessage, confirmButton: elements.confirmationConfirm, cancelButton: elements.confirmationCancel, modalFocus });
-const receiptUi = createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService, confirmAction: confirmationDialog.confirm, modalFocus });
+const studio = initStudio();
+const receiptUi = createReceiptUi({ studio, elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService, confirmAction: confirmationDialog.confirm, modalFocus });
 const monthlyExportReview = createMonthlyExportReview({
   modal: document.querySelector('#monthlyExportReviewModal'), backdrop: document.querySelector('#monthlyExportReviewBackdrop'), message: document.querySelector('#monthlyExportReviewMessage'), list: document.querySelector('#monthlyExportReviewList'), announcer: document.querySelector('#monthlyExportReviewAnnouncer'),
   summary: { count: document.querySelector('#monthlyExportReviewCount'), total: document.querySelector('#monthlyExportReviewTotal'), noAmountGroup: document.querySelector('#monthlyExportReviewNoAmountGroup'), noAmount: document.querySelector('#monthlyExportReviewNoAmount') },

@@ -315,7 +315,7 @@ export function combineStoreProfiles(sharedProfiles, historyProfiles) {
   return [...shared, ...historyProfiles.filter(profile => !sharedIds.has(identity(profile))).map(profile => ({ ...profile, source: 'history', normalizedStore: profile.normalizedStore || normalizeStoreText(profile.store) }))];
 }
 
-export function createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, transferService, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
+export function createReceiptUi({ studio, elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, transferService, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
   let currentUser;
   // The optimizer result: { entries: [{ dbId, receiptId, label, used }] } in export order, or null. Saved receipts are identified by database id.
   // An unsaved draft has no id yet: it is kept (by its receipt number) so export can explain why it is blocked instead of silently dropping it.
@@ -598,6 +598,21 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       elements.manualExportSelected.textContent = `Export Selected (${manualIds.length})`;
     }
     renderManualSummary();
+    if (studio) {
+      const manual = exportMode === 'manual';
+      const saved = manual ? savedReceiptsById() : null;
+      // Use the active export snapshot, including rows hidden by the current filters.
+      const rows = (exportSource()?.entries ?? []).map(entry => {
+        const receipt = manual ? saved.get(entry.dbId) : entry.used;
+        return {
+          store: receipt?.store, amount: receipt?.amount, label: entry.label,
+          remove: manual ? () => {
+            if (manualIds.includes(entry.dbId)) toggleManualReceipt(entry.dbId, entry.label);
+          } : null
+        };
+      });
+      studio.renderSelection(rows, manual);
+    }
   };
   // Edit pins (presentation only, never stored): a receipt being added or edited stays visible even when its amount is outside the selected
   // amount range. A pin overrides the amount range only, never the Available/Consumed view. Pins are released by collapsing the receipt, a successful
@@ -883,7 +898,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     if (elements.bestMatchCard) elements.bestMatchCard.hidden = manual;
     if (elements.bestMatchResult) elements.bestMatchResult.hidden = manual;
     if (elements.manualPanel) elements.manualPanel.hidden = !manual;
-    if (elements.optimizationHeading) elements.optimizationHeading.textContent = manual ? 'My Receipt Manual Selection' : 'My Receipt Optimization';
+    if (elements.optimizationHeading) elements.optimizationHeading.textContent = studio ? 'Receipt optimization' : manual ? 'My Receipt Manual Selection' : 'My Receipt Optimization';
   };
   const setExportMode = mode => {
     exportMode = mode === 'manual' ? 'manual' : 'best-match';
@@ -954,6 +969,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       card.querySelector('.compact-restore').hidden = !consumed;
       if (consumed) card.querySelector('.compact-restore').addEventListener('click', event => restoreReceipt(entry.index, event.currentTarget));
       else card.querySelector('.compact-edit').addEventListener('click', event => openEditModal(entry.index, event.currentTarget));
+      studio?.decorateRow(card, entry.receipt);
       fragment.append(card);
     });
     elements.optimizationList.replaceChildren(fragment);
@@ -1898,7 +1914,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     return true;
   };
   const transfers = elements.transferDialog?.showModal ? createTransferUi({
-    dialog: elements.transferDialog, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
+    dialog: elements.transferDialog, center: studio?.center, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
   }) : null;
   const openExportConfirmation = async () => {
     if (exportPending || exportReviewPending) return;
@@ -1910,7 +1926,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const reviewed = source;
     const mode = exportMode; // the mode and selection this review belongs to: checked again after every await
     const generation = sessionGeneration; // and the session: an answer for an earlier account opens nothing and says nothing
-    const button = exportButton();
+    const button = studio?.exportTrigger?.() ?? exportButton();
     const entries = exportEntries();
     exportReviewPending = true;
     button.setAttribute('aria-busy', 'true');
