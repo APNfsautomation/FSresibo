@@ -3,6 +3,7 @@ import { deduplicateDirectoryCandidates, finalizeDirectoryPromptFingerprints, fi
 export { deduplicateDirectoryCandidates, finalizeDirectoryPromptFingerprints, findCompatibleSharedProfiles, hasContributableStoreDetails, normalizeStoreTin, persistedStoreFingerprint, postSaveDirectoryDecision, resolveSharedContributionCandidate, sharedProfileIdentity } from '../domain/sharedStoreProfiles.js';
 
 import { makeTemplateIdsUnique, receiptSummaryAccessibleName } from './receiptAccessibility.js';
+import { installReceiptSummaryTooltips, setReceiptStatusTooltip, statusTooltipText } from './receiptStatusIcons.js';
 import { collapseKeptReceiptsOnShortWindows } from './optimizationPresentation.js';
 import { trackTextEntry } from './textEntryFocus.js';
 import { parseMoneyAmount } from '../domain/moneyAmount.js';
@@ -51,6 +52,9 @@ export function createOptimizationStrategyState({ select, helper, optimizationSt
   return { getActiveStrategy, setActiveStrategy, restoreActiveStrategy };
 }
 export const defaultOptimizationToolbarState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', sort: 'default', status: 'available' });
+// Encoding filters are display-only and account-session-local. The receipt status and amount compartment are existing, separate controls.
+export const defaultEncodingFilterState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
+export const encodingFilterCount = state => Object.keys(defaultEncodingFilterState()).filter(key => String(state?.[key] ?? '').trim()).length;
 export const normalizeOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 export const readableOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ');
 export const normalizeReceiptStatus = value => value === 'consumed' ? 'consumed' : 'available';
@@ -186,6 +190,11 @@ export function buildOptimizationView(entries, state) {
     const matchesStatus = status === 'all' || normalizeReceiptStatus(receipt.status) === status;
     const matchesSearch = !query || [receipt.store, receipt.invoice, receipt.tin, receipt.address, entry.receiptId, `Receipt ${entry.receiptId}`].some(value => normalizeOptimizationText(value).includes(query));
     if (!matchesStatus || !matchesSearch || (state.store && normalizeOptimizationText(receipt.store) !== state.store)) return false;
+    // Encoding uses these two optional filters. Optimization passes no such filters and remains unchanged.
+    if (state.expenseAccount && receipt.expenseAccount !== state.expenseAccount) return false;
+    if (state.classification && receipt.classification !== state.classification) return false;
+    if (state.hold === 'held' && receipt.isOnHold !== true) return false;
+    if (state.hold === 'unheld' && receipt.isOnHold === true) return false;
     if (!invalidDateRange && !invalidStartDate && !invalidEndDate && (startDate || endDate)) {
       if (!entry.date || (startDate && entry.date < startDate) || (endDate && entry.date > endDate)) return false;
     }
@@ -211,7 +220,7 @@ export function buildOptimizationView(entries, state) {
   };
   return { visible: visible.sort(compare), validation: { startDate, endDate, minAmount, maxAmount, invalidStartDate, invalidEndDate, invalidMinAmount, invalidMaxAmount, invalidDateRange, invalidAmountRange, message: messages.join(' ') } };
 }
-export const availableOptimizerReceipts = receipts => receipts.filter(receipt => normalizeReceiptStatus(receipt.status) === 'available' && receipt.cents > 0);
+export const availableOptimizerReceipts = receipts => receipts.filter(receipt => normalizeReceiptStatus(receipt.status) === 'available' && receipt.isOnHold !== true && receipt.cents > 0);
 
 export function createReceiptDeleteHandler({ row, triggerFallback, getSession = () => 0, getCurrentUser, getReceiptStatus, hasDraftContent, confirmAction, deleteReceipt, removeStoreSourceReceipt, clearSelection, refreshReceiptIds, refreshEncodingCards, refreshOptimizationCards, setFeedback, feedbackTarget }) {
   let deletePending = false;
@@ -327,11 +336,13 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   const manualEligibilityOf = (dbId, savedById = savedReceiptsById()) => {
     if (dbId && knownMissingIds.has(dbId)) return 'missing';
     const saved = dbId ? savedById.get(dbId) : null;
-    return manualEligibility({ dbId: saved ? saved.dbId : null, status: saved?.status });
+    return manualEligibility({ dbId: saved ? saved.dbId : null, status: saved?.status, isOnHold: saved?.isOnHold === true });
   };
   const setManualIds = ids => { manualIds = ids; manualSourceCache = null; arrangements.manual = null; };
   let toolbarState = defaultOptimizationToolbarState();
   let encodingDisplayState = { compartment: 'all' };
+  let encodingFilterState = defaultEncodingFilterState();
+  let encodingSearchDebounce;
   let searchDebounce;
   let storeSourceReceipts = [];
   let storeProfiles = [];
@@ -439,6 +450,44 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     elements.optimizationSort.value = toolbarState.sort;
     elements.receiptStatusFilter.value = toolbarState.status;
   };
+  const readEncodingFilterState = () => ({
+    search: elements.encodingSearch.value,
+    store: elements.encodingStoreFilter.value,
+    startDate: elements.encodingStartDate.value,
+    endDate: elements.encodingEndDate.value,
+    minAmount: elements.encodingMinAmount.value,
+    maxAmount: elements.encodingMaxAmount.value,
+    expenseAccount: elements.encodingExpenseAccountFilter.value,
+    classification: elements.encodingClassificationFilter.value,
+    hold: elements.encodingHoldFilter.value
+  });
+  const syncEncodingFilterControls = () => {
+    elements.encodingSearch.value = encodingFilterState.search;
+    elements.encodingStoreFilter.value = encodingFilterState.store;
+    elements.encodingStartDate.value = encodingFilterState.startDate;
+    elements.encodingEndDate.value = encodingFilterState.endDate;
+    elements.encodingMinAmount.value = encodingFilterState.minAmount;
+    elements.encodingMaxAmount.value = encodingFilterState.maxAmount;
+    elements.encodingExpenseAccountFilter.value = encodingFilterState.expenseAccount;
+    elements.encodingClassificationFilter.value = encodingFilterState.classification;
+    elements.encodingHoldFilter.value = encodingFilterState.hold;
+  };
+  const updateEncodingDisclosureLabel = () => {
+    elements.encodingFilterToggleLabel.textContent = elements.encodingMoreFilters.open ? 'Hide Filter Options' : 'Show Filter Options';
+  };
+  const applyEncodingFilterChange = () => {
+    encodingFilterState = readEncodingFilterState();
+    refreshEncodingCards();
+  };
+  const clearEncodingFilters = () => {
+    clearTimeout(encodingSearchDebounce);
+    encodingFilterState = defaultEncodingFilterState();
+    encodingDisplayState.compartment = 'all'; // Clear also resets the existing amount compartment, but never the shared Available/Consumed view.
+    elements.encodingAmountCompartment.value = 'all';
+    persistEncodingDisplayState();
+    syncEncodingFilterControls();
+    refreshEncodingCards();
+  };
   const persistToolbarState = () => {
     const key = toolbarStorageKey();
     if (!key) return;
@@ -473,6 +522,10 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     } catch { /* Ignore unavailable or malformed browser-session state. */ }
     elements.encodingAmountCompartment.value = encodingDisplayState.compartment;
   };
+  const renderEncodingClassificationOptions = () => {
+    elements.encodingClassificationFilter.replaceChildren(new Option('All classifications', ''), ...classificationOptions.map(value => new Option(value, value)));
+    elements.encodingClassificationFilter.value = '';
+  };
   const renderEncodingAmountCompartmentOptions = () => {
     const selected = normalizeEncodingAmountCompartment(elements.encodingAmountCompartment.value);
     elements.encodingAmountCompartment.replaceChildren(...encodingAmountCompartments.map(compartment => new Option(compartment.label, compartment.value)));
@@ -502,12 +555,15 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       store: row.querySelector('.receipt-store').value,
       amountCents: amountValue ? toCents(amountValue) : null,
       status: normalizeReceiptStatus(row.dataset.receiptStatus),
+      onHold: receiptOnHold(row),
       open: row.open,
       outsideRange: row.classList.contains('is-outside-range'),
+      outsideFilters: row.dataset.encodingOutsideExtraFilters === '1',
       unsavedLabel: unsavedLabels[row.dataset.unsavedKind] ?? ''
     }));
   };
   const receiptStatus = row => normalizeReceiptStatus(row.dataset.receiptStatus);
+  const receiptOnHold = row => row.dataset.receiptOnHold === '1';
   const refreshSummary = row => {
     const id = row.dataset.receiptId || '1';
     const store = row.querySelector('.receipt-store').value.trim() || 'Store not set';
@@ -543,7 +599,19 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   const renderFilterNotice = outsideRows => {
     if (!elements.encodingFilterNotice) return;
     elements.encodingFilterNotice.hidden = outsideRows.length === 0;
-    if (outsideRows.length) elements.encodingFilterNoticeText.textContent = outsideRangeNotice(outsideRows.map(row => row.dataset.receiptId || ''), rangeLabel());
+    if (outsideRows.length) {
+      const labels = outsideRows.map(row => row.dataset.receiptId || '');
+      const outsideExtraFilters = outsideRows.some(row => row.dataset.encodingOutsideExtraFilters === '1');
+      elements.encodingFilterNoticeText.textContent = outsideExtraFilters
+        ? (labels.length === 1 ? 'Receipt ' + labels[0] + ' is outside the current filters and stays visible only while you edit it.' : labels.length + ' receipts are outside the current filters and stay visible only while you edit them.')
+        : outsideRangeNotice(labels, rangeLabel());
+    }
+  };
+  const releasedEncodingHiddenNotice = ids => {
+    if (!ids.length) return '';
+    return encodingFilterCount(encodingFilterState)
+      ? (ids.length === 1 ? 'Receipt ' + ids[0] + ' is now hidden by the current filters. Adjust or clear Filter Options to see it.' : ids.length + ' receipts are now hidden by the current filters. Adjust or clear Filter Options to see them.')
+      : releasedHiddenNotice(ids);
   };
   const savedReceiptFor = row => row.dataset.receiptDbId ? storeSourceReceipts.find(receipt => receipt.dbId === row.dataset.receiptDbId) : undefined;
   // The summary card shows persisted Available receipts only (all amount ranges); pending edits are announced, never added in.
@@ -570,7 +638,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     if (kind) row.dataset.unsavedKind = kind; else delete row.dataset.unsavedKind;
     row.classList.toggle('is-unsaved', Boolean(kind));
     const flag = row.querySelector('.receipt-unsaved-flag');
-    if (flag) { flag.textContent = unsavedLabels[kind] ?? ''; flag.hidden = !kind; }
+    if (flag) { flag.textContent = unsavedLabels[kind] ?? ''; setReceiptStatusTooltip(flag, kind === 'new' ? statusTooltipText.newReceipt : statusTooltipText.unsaved); flag.hidden = !kind; }
     refreshSummaryAccessibleName(row);
   };
   const countUnsavedReceipts = () => [...elements.list.children].filter(row => unsavedKind(row)).length;
@@ -590,23 +658,46 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     refreshUnsavedIndicator();
   };
   const refreshEncodingCards = () => {
+    // Search/filter never changes DOM row order, receipt numbers, saved values, export selection or the optimizer's candidate pool.
+    const entries = optimizationEntries();
+    updateEncodingStoreOptions(entries);
+    const { visible, validation } = buildOptimizationView(entries, { ...encodingFilterState, status: toolbarState.status, sort: 'default' });
+    const matchedRows = new Set(visible.map(entry => entry.row));
     const outsideRows = [];
+    let shown = 0;
     [...elements.list.children].forEach(row => {
       const matchesStatus = toolbarState.status === 'all' || receiptStatus(row) === toolbarState.status;
+      const matchesExtra = matchedRows.has(row);
       const matchesCompartment = receiptMatchesEncodingAmountCompartment(toCents(row.querySelector('.receipt-amount').value), encodingDisplayState.compartment);
       const keepVisible = Boolean(row.dataset.filterPinned) && matchesStatus;
-      const outsideRange = !matchesCompartment && keepVisible;
-      row.hidden = !matchesStatus || (!matchesCompartment && !keepVisible);
-      if (row.classList.contains('is-outside-range') !== outsideRange) {
-        row.classList.toggle('is-outside-range', outsideRange);
-        row.querySelector('.receipt-range-flag').hidden = !outsideRange;
-        refreshSummaryAccessibleName(row);
-      }
+      const outsideRange = (!matchesCompartment || !matchesExtra) && keepVisible;
+      const wasOutsideExtraFilters = row.dataset.encodingOutsideExtraFilters === '1';
+      if (!matchesExtra && keepVisible) row.dataset.encodingOutsideExtraFilters = '1';
+      else delete row.dataset.encodingOutsideExtraFilters;
+      row.hidden = !matchesStatus || ((!matchesCompartment || !matchesExtra) && !keepVisible);
+      if (!row.hidden) shown += 1;
+      row.querySelector('.receipt-range-flag').textContent = !matchesExtra && outsideRange ? 'Outside filters' : 'Outside range';
+      setReceiptStatusTooltip(row.querySelector('.receipt-range-flag'), !matchesExtra && outsideRange ? statusTooltipText.outsideFilters : statusTooltipText.outsideRange);
+      const outsideChanged = row.classList.contains('is-outside-range') !== outsideRange;
+      if (outsideChanged) row.classList.toggle('is-outside-range', outsideRange);
+      row.querySelector('.receipt-range-flag').hidden = !outsideRange;
+      if (outsideChanged || wasOutsideExtraFilters !== (row.dataset.encodingOutsideExtraFilters === '1')) refreshSummaryAccessibleName(row);
       if (outsideRange) outsideRows.push(row);
     });
     renderFilterNotice(outsideRows);
     refreshAvailableSummary();
     elements.floatingAdd.hidden = !floatingAddVisibleForStatus(toolbarState.status);
+    const count = encodingFilterCount(encodingFilterState) + Number(encodingDisplayState.compartment !== 'all');
+    elements.encodingResultCount.textContent = 'Showing ' + shown + ' of ' + entries.length + ' receipt' + (entries.length === 1 ? '' : 's');
+    elements.encodingFilterStatus.hidden = count === 0;
+    elements.encodingFilterStatus.textContent = count ? count + ' active filter' + (count === 1 ? '' : 's') : '';
+    elements.encodingFilterActiveCount.hidden = count === 0;
+    elements.encodingFilterActiveCount.textContent = count ? ' (' + count + ' active)' : '';
+    elements.clearEncodingFilters.hidden = count === 0 && encodingDisplayState.compartment === 'all';
+    elements.clearEncodingSearch.hidden = !encodingFilterState.search;
+    elements.encodingRangeValidation.hidden = !validation.message;
+    elements.encodingRangeValidation.textContent = validation.message;
+    updateEncodingDisclosureLabel();
   };
   const applyAmountRangeChange = () => {
     encodingDisplayState.compartment = normalizeEncodingAmountCompartment(elements.encodingAmountCompartment.value);
@@ -628,7 +719,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     rows.forEach(row => { row.open = false; });
     refreshEncodingCards();
     const hidden = nowHidden.filter(row => row.hidden).map(row => row.dataset.receiptId || '');
-    if (hidden.length) setFeedback(elements.encodingFeedback, releasedHiddenNotice(hidden), 'warning');
+    if (hidden.length) setFeedback(elements.encodingFeedback, releasedEncodingHiddenNotice(hidden), 'warning');
   };
   // Collapsing a pinned receipt that is outside the range hides it again; keep keyboard focus on a receipt that is still visible.
   const releasePinAfterCollapse = row => {
@@ -638,15 +729,24 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     delete row.dataset.filterPinned;
     refreshEncodingCards();
     if (!wasOutside || !row.hidden) return;
-    setFeedback(elements.encodingFeedback, releasedHiddenNotice([row.dataset.receiptId || '']), 'warning');
+    setFeedback(elements.encodingFeedback, releasedEncodingHiddenNotice([row.dataset.receiptId || '']), 'warning');
     if (!focusedInside) return;
     const next = visibleReceiptRows().find(candidate => visibleRows.indexOf(candidate) > position) || visibleReceiptRows().at(-1);
     (next ? next.querySelector('summary') : elements.encodingAmountCompartment)?.focus?.({ preventScroll: true });
   };
   const applyReceiptStatusState = row => {
     const consumed = receiptStatus(row) === 'consumed';
+    const held = receiptOnHold(row);
+    row.classList.toggle('is-on-hold', held && !consumed);
+    row.querySelector('.receipt-hold-badge').hidden = !held || consumed;
+    setReceiptStatusTooltip(row.querySelector('.receipt-hold-badge'), statusTooltipText.onHold);
+    const holdButton = row.querySelector('.toggle-receipt-hold');
+    holdButton.hidden = consumed;
+    holdButton.disabled = consumed || !row.dataset.receiptDbId;
+    holdButton.textContent = held ? 'Release Hold' : 'Put On Hold';
     row.classList.toggle('is-consumed', consumed);
     row.querySelector('.receipt-status-badge').hidden = !consumed;
+    setReceiptStatusTooltip(row.querySelector('.receipt-status-badge'), statusTooltipText.consumed);
     row.querySelector('.delete-receipt').hidden = consumed;
     row.querySelector('.delete-consumed').hidden = !consumed;
     row.querySelector('.restore-receipt').hidden = !consumed;
@@ -673,9 +773,23 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     updateResultSummary();
   };
   const optimizationEntries = () => [...elements.list.children].map((row, index) => {
-    const receipt = { ...rowValues(row), status: receiptStatus(row) };
+    const receipt = { ...rowValues(row), status: receiptStatus(row), isOnHold: receiptOnHold(row) };
     return { row, index, receipt, receiptId: row.dataset.receiptId || String(index + 1), date: calendarReceiptDate(receipt.receiptDate), amount: toCents(receipt.amount) };
   });
+  const updateEncodingStoreOptions = entries => {
+    const selected = encodingFilterState.store;
+    const stores = new Map();
+    entries.forEach(({ receipt }) => {
+      const label = readableOptimizationText(receipt.store);
+      const key = normalizeOptimizationText(label);
+      if (key && !stores.has(key)) stores.set(key, label);
+    });
+    // Never silently clear a currently selected filter because an unsaved store name changed.
+    if (selected && !stores.has(selected)) stores.set(selected, selected);
+    const choices = [...stores.entries()].sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: 'base' }));
+    elements.encodingStoreFilter.replaceChildren(new Option('All stores', ''), ...choices.map(([key, label]) => new Option(label, key)));
+    elements.encodingStoreFilter.value = selected;
+  };
   const updateStoreOptions = entries => {
     const selected = toolbarState.store;
     const stores = new Map();
@@ -719,7 +833,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   };
   const toggleManualReceipt = (dbId, label, pick) => {
     // A stale or forged change event can never add a receipt that is not eligible now; deselecting is always allowed.
-    if (!manualIds.includes(dbId) && manualEligibilityOf(dbId) !== 'ok') { if (pick) pick.checked = false; setManualFeedback(`${label} cannot be selected: it is not a saved, Available receipt.`, 'warning'); return refreshOptimizationCards(); }
+    if (!manualIds.includes(dbId) && manualEligibilityOf(dbId) !== 'ok') { if (pick) pick.checked = false; setManualFeedback(`${label} cannot be selected: it must be saved, Available and not On Hold.`, 'warning'); return refreshOptimizationCards(); }
     const result = toggleManual(manualIds, dbId);
     if (result.rejected === 'limit') { if (pick) pick.checked = false; return setManualFeedback(manualLimitMessage(), 'warning'); }
     setManualIds(result.ids);
@@ -729,7 +843,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   };
   const selectShownReceipts = () => {
     const ids = shownEligibleIds();
-    if (!ids.length) return setManualFeedback('No selectable receipts are shown. Consumed receipts and unsaved drafts cannot be selected.', 'warning');
+    if (!ids.length) return setManualFeedback('No selectable receipts are shown. Consumed or On-Hold receipts and unsaved drafts cannot be selected.', 'warning');
     // Fills the remaining capacity from the shown receipts, in the visible sort order; never past the limit and never reordering what is already selected.
     const result = fillShown(manualIds, ids, maximumManualSelection);
     if (!result.added.length) return setManualFeedback(fillShownMessage(result, maximumManualSelection), result.wasFull && result.notAdded ? 'warning' : 'info');
@@ -769,7 +883,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const pruned = pruneManual(manualIds, id => Boolean(rowByDbId(id)) && manualEligibilityOf(id, savedById) === 'ok');
     if (pruned.removed.length) {
       setManualIds(pruned.ids);
-      setManualFeedback(`${pruned.removed.length} selected receipt${pruned.removed.length === 1 ? ' is' : 's are'} no longer in the list or Available and ${pruned.removed.length === 1 ? 'was' : 'were'} removed from the selection.`, 'warning');
+      setManualFeedback(`${pruned.removed.length} selected receipt${pruned.removed.length === 1 ? ' is' : 's are'} no longer selectable (Consumed, On Hold or missing) and ${pruned.removed.length === 1 ? 'was' : 'were'} removed from the selection.`, 'warning');
     }
     const entries = optimizationEntries();
     updateStoreOptions(entries);
@@ -794,6 +908,9 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       const card = elements.optimizationTemplate.content.firstElementChild.cloneNode(true);
       const selected = selectionIncludesRow(entry.row);
       const consumed = entry.receipt.status === 'consumed';
+      const held = entry.receipt.isOnHold === true && !consumed;
+      card.querySelector('.compact-hold-status').hidden = !held;
+      card.classList.toggle('is-on-hold', held);
       card.querySelector('.compact-store').textContent = entry.receipt.store.trim() || 'Store not set';
       card.querySelector('.compact-date').textContent = formatDate(entry.receipt.receiptDate);
       // A blank amount is shown as "No amount" in Manual Selection (it is valid there and must never look like zero).
@@ -812,7 +929,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
         // At the limit, receipts that are not selected cannot be added (selected ones stay enabled so they can be deselected and re-open a slot).
         const atCapacity = eligibility === 'ok' && !selected && manualIds.length >= maximumManualSelection;
         pick.disabled = eligibility !== 'ok' || atCapacity;
-        pick.setAttribute('aria-label', atCapacity ? `${label} cannot be selected: the limit of ${maximumManualSelection} receipts is reached. Deselect a receipt first` : eligibility === 'ok' ? `Select ${label}, ${entry.receipt.store.trim() || 'Store not set'}` : eligibility === 'consumed' ? `${label} is Consumed and cannot be selected` : eligibility === 'missing' ? `${label} no longer exists in your saved receipts and cannot be selected` : eligibility === 'unavailable' ? `${label} is not Available and cannot be selected` : `${label} is not saved yet. Save it before selecting it`);
+        pick.setAttribute('aria-label', atCapacity ? `${label} cannot be selected: the limit of ${maximumManualSelection} receipts is reached. Deselect a receipt first` : eligibility === 'ok' ? `Select ${label}, ${entry.receipt.store.trim() || 'Store not set'}` : eligibility === 'consumed' ? `${label} is Consumed and cannot be selected` : eligibility === 'on-hold' ? `${label} is On Hold and cannot be selected until released` : eligibility === 'missing' ? `${label} no longer exists in your saved receipts and cannot be selected` : eligibility === 'unavailable' ? `${label} is not Available and cannot be selected` : `${label} is not saved yet. Save it before selecting it`);
         if (eligibility === 'ok') { pick.addEventListener('change', () => toggleManualReceipt(dbId, label, pick)); picks.set(dbId, pick); }
       }
       card.classList.toggle('is-selected', selected);
@@ -963,14 +1080,54 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     });
     list.addEventListener('mousedown', () => clearTimeout(closeTimer));
   };
+  // The user may place a SAVED Available receipt On Hold without changing its
+  // lifecycle status. Disallow toggles while this editor has unsaved fields, so
+  // a stale-tab action cannot silently mask edits or an older timestamp.
+  const toggleReceiptHold = async (row, trigger) => {
+    const id = row.dataset.receiptDbId;
+    if (!currentUser || !id || receiptStatus(row) !== 'available' || trigger.disabled) return;
+    if (rowHasUnsavedExportChanges(row)) {
+      setFeedback(elements.encodingFeedback, `Save Receipt ${row.dataset.receiptId} before changing its Hold status. Your unsaved edits were preserved.`, 'warning');
+      return;
+    }
+    const expectedUpdatedAt = row.dataset.receiptUpdatedAt;
+    if (!expectedUpdatedAt) {
+      setFeedback(elements.encodingFeedback, 'Could not verify the last saved time. Reload this receipt before changing Hold.', 'warning');
+      return;
+    }
+    const desired = !receiptOnHold(row);
+    const generation = sessionGeneration;
+    trigger.disabled = true;
+    try {
+      const saved = await receiptService.setReceiptOnHold(id, desired, expectedUpdatedAt);
+      if (generation !== sessionGeneration || !currentUser) return;
+      row.dataset.receiptOnHold = saved.isOnHold === true ? '1' : '0';
+      row.dataset.receiptUpdatedAt = saved.updatedAt || '';
+      upsertStoreSourceReceipt(saved);
+      clearSelection(); // changing the candidate pool makes an old Best Match result stale
+      showEmpty();
+      applyReceiptStatusState(row);
+      refreshEncodingCards();
+      refreshOptimizationCards(); // prunes held Manual Selection IDs
+      setFeedback(elements.encodingFeedback, `Receipt ${row.dataset.receiptId} ${desired ? 'placed On Hold and excluded from optimization, manual selection and export.' : 'released from Hold and available for optimization.'}`, 'success');
+    } catch (error) {
+      if (generation !== sessionGeneration) return;
+      setFeedback(elements.encodingFeedback, `Could not change Receipt ${row.dataset.receiptId} Hold status: ${error.message}`, 'error');
+    } finally {
+      if (generation === sessionGeneration) applyReceiptStatusState(row);
+    }
+  };
   const addReceipt = (values = {}, { refresh = true } = {}) => {
     const row = elements.template.content.firstElementChild.cloneNode(true);
     makeTemplateIdsUnique(row, `receipt-${++receiptDomSequence}`);
+    installReceiptSummaryTooltips(row);
     if (values.dbId) row.dataset.receiptDbId = values.dbId;
     if (values.updatedAt) row.dataset.receiptUpdatedAt = values.updatedAt;
     row.dataset.receiptStatus = normalizeReceiptStatus(values.status);
+    row.dataset.receiptOnHold = values.isOnHold === true ? '1' : '0';
     if (values.dbId) row.dataset.persistedStoreFingerprint = persistedStoreFingerprint(values);
     for (const [key, value] of Object.entries(values)) { const field = row.querySelector(`.receipt-${key}`); if (field) field.value = value; }
+    row.querySelector('.toggle-receipt-hold').addEventListener('click', event => toggleReceiptHold(row, event.currentTarget));
     row.querySelector('.receipt-photo').addEventListener('change', event => { const file = event.currentTarget.files[0]; if (file) { const session = sessionGeneration; scanPrintedDetails(file, row, target => { if (session !== sessionGeneration) return; refreshSummary(target); refreshAvailableSummary(); }); } }); // the scan fills fields after it returns: refresh the unsaved flag and count then
     row.querySelector('.delete-receipt').addEventListener('click', createReceiptDeleteHandler({
       row,
@@ -1414,10 +1571,10 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   const calculate = () => {
     cancelCalculation(); // a newer calculation silently supersedes an earlier one
     const targetCents = toCents(elements.target.value);
-    const invalidRow = [...elements.list.children].find(row => receiptStatus(row) === 'available' && amountProblem(row));
+    const invalidRow = [...elements.list.children].find(row => receiptStatus(row) === 'available' && !receiptOnHold(row) && amountProblem(row));
     if (invalidRow) { clearSelection(); refreshOptimizationCards(); showEmpty(); elements.difference.textContent = `${rowAmountMessage(invalidRow, amountProblem(invalidRow))} Correct it before running Find Best Match.`; return; }
     const rows = [...elements.list.children];
-    const receipts = availableOptimizerReceipts(rows.map((row, index) => ({ index, dbId: row.dataset.receiptDbId, receiptId: row.dataset.receiptId, label: `Receipt ${row.dataset.receiptId}`, cents: amountCents(row), status: receiptStatus(row), ...rowValues(row) })));
+    const receipts = availableOptimizerReceipts(rows.map((row, index) => ({ index, dbId: row.dataset.receiptDbId, receiptId: row.dataset.receiptId, label: `Receipt ${row.dataset.receiptId}`, cents: amountCents(row), status: receiptStatus(row), isOnHold: receiptOnHold(row), ...rowValues(row) })));
     if (!targetCents || !receipts.length) { clearSelection(); refreshOptimizationCards(); showEmpty(); return; }
     try {
       const strategy = setActiveStrategy(getActiveStrategy());
@@ -1610,6 +1767,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       savedSinceResult: Boolean(row?.dataset.receiptDbId),
       present: Boolean(row),
       status: row ? receiptStatus(row) : 'consumed',
+      isOnHold: row ? receiptOnHold(row) : false,
       unsaved: row ? rowHasUnsavedExportChanges(row) : false,
       amountProblem: row ? amountProblem(row) : ''
     };
@@ -1621,6 +1779,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     if (row) {
       receiptFieldKeys.forEach(key => { row.querySelector(`.receipt-${key}`).value = saved[key] ?? ''; });
       row.dataset.receiptStatus = normalizeReceiptStatus(saved.status); // display state only; the saved record keeps the exact database status
+      row.dataset.receiptOnHold = saved.isOnHold === true ? '1' : '0';
       row.dataset.receiptUpdatedAt = saved.updatedAt || '';
       row.dataset.persistedStoreFingerprint = persistedStoreFingerprint(saved);
       applyReceiptStatusState(row);
@@ -1629,7 +1788,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     upsertStoreSourceReceipt(saved);
   };
   const syncRowsFromSnapshot = (snapshotRows, problems) => {
-    const affected = new Set(problems.filter(problem => problem.type === 'changed' || problem.type === 'unavailable' || problem.type === 'optimizerChanged').map(problem => problem.dbId));
+    const affected = new Set(problems.filter(problem => ['changed', 'unavailable', 'optimizerChanged', 'onHold'].includes(problem.type)).map(problem => problem.dbId));
     snapshotRows.filter(saved => affected.has(saved.dbId)).forEach(applySavedToScreen);
   };
   // The optimizer result no longer matches the database: refresh what changed, drop the result and say exactly what to do.
@@ -1648,7 +1807,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   // Manual Selection: the affected receipts now show their saved values; receipts that are gone or Consumed leave the selection, everything else stays.
   const rejectManualSelection = (snapshotRows, problems, stage, note = '') => {
     syncRowsFromSnapshot(snapshotRows, problems);
-    const gone = new Set(problems.filter(problem => problem.type === 'missing' || problem.type === 'unavailable').map(problem => problem.dbId));
+    const gone = new Set(problems.filter(problem => ['missing', 'unavailable', 'onHold'].includes(problem.type)).map(problem => problem.dbId));
     if (gone.size) setManualIds(manualIds.filter(id => !gone.has(id)));
     refreshEncodingCards();
     refreshOptimizationCards();
@@ -1923,6 +2082,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       const generation = ++sessionGeneration;
       endTransientAccountState();
       currentUser = user;
+      clearTimeout(encodingSearchDebounce); encodingFilterState = defaultEncodingFilterState(); elements.encodingMoreFilters.open = false; syncEncodingFilterControls();
       elements.list.replaceChildren(); storeSourceReceipts = []; sharedStoreProfiles = []; rebuildStoreProfiles(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty();
       let receipts;
       try { receipts = await receiptService.loadReceipts(); } catch (error) { if (generation !== sessionGeneration) return; throw error; }
@@ -1956,10 +2116,24 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     },
     setWorkspace,
     setModuleVisible,
-    clearForLogout() { cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
+    clearForLogout() { cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; encodingFilterState = defaultEncodingFilterState(); clearTimeout(encodingSearchDebounce); elements.encodingMoreFilters.open = false; syncEncodingFilterControls(); storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
     importLegacyDraft,
     start() {
       renderEncodingAmountCompartmentOptions();
+      renderEncodingClassificationOptions();
+      syncEncodingFilterControls();
+      elements.encodingMoreFilters.open = false;
+      updateEncodingDisclosureLabel();
+      elements.encodingMoreFilters.addEventListener('toggle', updateEncodingDisclosureLabel);
+      elements.encodingSearch.addEventListener('input', () => {
+        clearTimeout(encodingSearchDebounce);
+        const generation = sessionGeneration;
+        encodingSearchDebounce = setTimeout(() => { if (generation === sessionGeneration) applyEncodingFilterChange(); }, 120);
+      });
+      [elements.encodingStoreFilter, elements.encodingStartDate, elements.encodingEndDate, elements.encodingMinAmount, elements.encodingMaxAmount, elements.encodingExpenseAccountFilter, elements.encodingClassificationFilter, elements.encodingHoldFilter].forEach(field => field.addEventListener('change', applyEncodingFilterChange));
+      [elements.encodingMinAmount, elements.encodingMaxAmount].forEach(field => field.addEventListener('input', applyEncodingFilterChange));
+      elements.clearEncodingSearch.addEventListener('click', () => { clearTimeout(encodingSearchDebounce); elements.encodingSearch.value = ''; applyEncodingFilterChange(); elements.encodingSearch.focus(); });
+      elements.clearEncodingFilters.addEventListener('click', clearEncodingFilters);
       elements.calculate.addEventListener('click', calculate);
       elements.cancelCalculation?.addEventListener('click', () => cancelCalculation('cancelled'));
       // A different target or strategy would make a running answer stale: stop rather than apply it.
