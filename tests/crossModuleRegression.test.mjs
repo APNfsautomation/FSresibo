@@ -48,7 +48,7 @@ async function bootApp({ sessionUser = { id: 'a', email: 'a@example.test' }, gat
     receiptService: {}, monthlyFilingService: {}, sharedStoreService: {}, renderApplicationIdentity: () => {}, renderApplicationName: () => {},
     createAuthPanel: () => auth, createConfirmationDialog: () => ({ confirm: () => {}, close: record('dialog.close') }), createModalFocus: () => ({ open: () => {}, close: () => {} }),
     createNavigationController: () => ({ start: () => { log.push('navigation.start'); }, setDrawer: () => {} }),
-    receiptRoutes, createReceiptUi: () => receipt, createMonthlyFilingUi: () => monthly,
+    initStudio: () => ({}), receiptRoutes, createReceiptUi: () => receipt, createMonthlyFilingUi: () => monthly,
     createMonthlyExportReview: () => ({ start: () => {}, cancel: () => {}, review: async () => null, isOpen: () => false }), formatMonthlyFilingCents: String,
     createQuickOptimizerUi: () => createQuickOptimizerUi({ nextFrame: async () => {} }),
     createApplicationWorkspaces: args => {
@@ -350,7 +350,7 @@ const allMigrations = async () => {
 
 test('SEC-1: every table created by the migrations enables row level security, grants nothing to anon, and every policy is owner-scoped or an active-profile read', async () => {
   const names = (await readdir(new URL('../supabase/migrations/', import.meta.url))).filter(name => name.endsWith('.sql')).sort();
-  assert.deepEqual(names.map(name => name.slice(0, 3)), ['001', '002', '003', '004', '005', '006'], 'the reviewed On Hold additive migration is included in the security inventory');
+  assert.deepEqual(names.map(name => name.slice(0, 3)), ['001', '002', '003', '004', '005', '006', '007', '008'], 'the transfer migration is included in the security inventory');
   const sql = (await Promise.all(names.map(name => read(`../supabase/migrations/${name}`)))).join('\n');
   const tables = [...sql.matchAll(/create table (?:if not exists )?(public\.\w+)/gi)].map(match => match[1]);
   assert.deepEqual(tables.sort(), ['public.monthly_filing_receipts', 'public.receipts', 'public.shared_store_directory']);
@@ -365,9 +365,21 @@ test('SEC-1: every table created by the migrations enables row level security, g
   }
 });
 
-test('SEC-2: no migration defines a privileged (security definer) function, so every RPC runs as the signed-in caller', async () => {
-  const executableSql = (await allMigrations()).replace(/--[^\n]*/g, '');
-  assert.doesNotMatch(executableSql, /\bsecurity definer\b/i, 'no migration uses a privileged execution context');
+test('SEC-2: only the isolated transfer implementation can move ownership, every public RPC remains invoker', async () => {
+  const sql = (await allMigrations()).replace(/--[^\n]*/g, '');
+  const exceptions = sql.match(/create(?: or replace)? function receipt_transfer\.act\(action text, payload jsonb\) returns jsonb\s+language plpgsql security definer set search_path = ''/gi);
+  assert.equal(exceptions?.length, 2);
+  assert.doesNotMatch(exceptions.reduce((rest, fn) => rest.replace(fn, ''), sql), /security\s+definer/i);
+  assert.match(sql, /revoke all on all functions in schema receipt_transfer from public, anon, authenticated/i);
+  assert.match(sql, /revoke all on all tables in schema receipt_transfer from public, anon, authenticated/i);
+  assert.match(sql, /grant execute on function receipt_transfer\.act\(text,jsonb\) to authenticated/i);
+  assert.match(sql, /as restrictive for all to authenticated, anon\s+using \(pending_transfer_id is null\) with check \(pending_transfer_id is null\)/i);
+  for (const table of ['challenges', 'batches']) assert.ok(sql.includes('alter table receipt_transfer.' + table + ' enable row level security'));
+  assert.match(sql, /actor uuid := auth.uid\(\)/);
+  assert.match(sql, /proof.created_at >= challenge.started_at/);
+  assert.match(sql, /amr.authentication_method='password'/);
+  assert.match(sql, /action='cancel' and actor=b.sender/);
+  assert.match(sql, /action in \('accept','decline'\) and actor=b.recipient/);
 });
 
 // ---- 5. Coverage matrix integrity: every executable test ID the documentation cites exists --------------------------------------------------------

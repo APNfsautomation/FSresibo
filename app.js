@@ -18,14 +18,18 @@ import { createReceiptUi } from './ui/receiptUi.js';
 import { createMonthlyFilingUi } from './ui/monthlyFilingUi.js';
 import { createQuickOptimizerUi } from './ui/quickOptimizerUi.js';
 import { createApplicationWorkspaces } from './ui/applicationWorkspaces.js';
+import { initStudio } from './ui/studio.js';
 import { createThemeController } from './ui/themeController.js';
 
 const elements = {
+  transferDialog: document.querySelector('#transferDialog'), transferSelected: document.querySelector('#transferSelected'),
+  manualTransferSelected: document.querySelector('#manualTransferSelected'),
   list: document.querySelector('#receiptList'), template: document.querySelector('#receiptTemplate'), target: document.querySelector('#targetAmount'),
   calculate: document.querySelector('#calculate'), optimizationStrategy: document.querySelector('#optimizationStrategy'), optimizationStrategyHelper: document.querySelector('#optimizationStrategyHelper'), saveDraft: document.querySelector('#saveDraft'),
   clearAll: document.querySelector('#clearAll'), receiptCount: document.querySelector('#receiptCount'), receiptStatusFilter: document.querySelector('#receiptStatusFilter'), encodingAmountCompartment: document.querySelector('#encodingAmountCompartment'), availableTotal: document.querySelector('#availableTotal'), availableCount: document.querySelector('#availableCount'), encodingUnsavedIndicator: document.querySelector('#encodingUnsavedIndicator'),
   encodingSearch: document.querySelector('#encodingSearch'), clearEncodingSearch: document.querySelector('#clearEncodingSearch'), encodingMoreFilters: document.querySelector('#encodingMoreFilters'),
   encodingFilterToggleLabel: document.querySelector('#encodingFilterToggleLabel'), encodingFilterActiveCount: document.querySelector('#encodingFilterActiveCount'), encodingFilterStatus: document.querySelector('#encodingFilterStatus'),
+  encodingSource: document.querySelector('#encodingSource'), encodingSender: document.querySelector('#encodingSender'), encodingSenderField: document.querySelector('#encodingSenderField'),
   encodingStoreFilter: document.querySelector('#encodingStoreFilter'), encodingStartDate: document.querySelector('#encodingStartDate'), encodingEndDate: document.querySelector('#encodingEndDate'), encodingMinAmount: document.querySelector('#encodingMinAmount'), encodingMaxAmount: document.querySelector('#encodingMaxAmount'),
   encodingExpenseAccountFilter: document.querySelector('#encodingExpenseAccountFilter'), encodingClassificationFilter: document.querySelector('#encodingClassificationFilter'), encodingHoldFilter: document.querySelector('#encodingHoldFilter'), encodingResultCount: document.querySelector('#encodingResultCount'), encodingRangeValidation: document.querySelector('#encodingRangeValidation'),
   clearEncodingFilters: document.querySelector('#clearEncodingFilters'),
@@ -36,6 +40,7 @@ const elements = {
   encodingTab: document.querySelector('#encodingTab'), optimizationTab: document.querySelector('#optimizationTab'), floatingAdd: document.querySelector('#floatingAddReceipt'), calculationProgress: document.querySelector('#calculationProgress'), calculationProgressText: document.querySelector('#calculationProgressText'), calculationProgressBar: document.querySelector('#calculationProgressBar'), cancelCalculation: document.querySelector('#cancelCalculation'),
   optimizationList: document.querySelector('#optimizationReceiptList'), optimizationTemplate: document.querySelector('#optimizationReceiptTemplate'),
   optimizationSearch: document.querySelector('#optimizationSearch'), clearOptimizationSearch: document.querySelector('#clearOptimizationSearch'),
+  optimizationSource: document.querySelector('#optimizationSource'), optimizationSender: document.querySelector('#optimizationSender'), optimizationSenderField: document.querySelector('#optimizationSenderField'),
   optimizationStoreFilter: document.querySelector('#optimizationStoreFilter'), optimizationStartDate: document.querySelector('#optimizationStartDate'), optimizationEndDate: document.querySelector('#optimizationEndDate'),
   optimizationMinAmount: document.querySelector('#optimizationMinAmount'), optimizationMaxAmount: document.querySelector('#optimizationMaxAmount'), optimizationSort: document.querySelector('#optimizationSort'),
   clearOptimizationFilters: document.querySelector('#clearOptimizationFilters'), optimizationResultCount: document.querySelector('#optimizationResultCount'), optimizationFilterStatus: document.querySelector('#optimizationFilterStatus'),
@@ -68,7 +73,8 @@ const authElements = {
 void supabaseConfig;
 const modalFocus = createModalFocus();
 const confirmationDialog = createConfirmationDialog({ modal: elements.confirmationModal, backdrop: elements.confirmationBackdrop, title: elements.confirmationTitle, message: elements.confirmationMessage, confirmButton: elements.confirmationConfirm, cancelButton: elements.confirmationCancel, modalFocus });
-const receiptUi = createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService, confirmAction: confirmationDialog.confirm, modalFocus });
+const studio = initStudio();
+const receiptUi = createReceiptUi({ studio, elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService, confirmAction: confirmationDialog.confirm, modalFocus });
 const monthlyExportReview = createMonthlyExportReview({
   modal: document.querySelector('#monthlyExportReviewModal'), backdrop: document.querySelector('#monthlyExportReviewBackdrop'), message: document.querySelector('#monthlyExportReviewMessage'), list: document.querySelector('#monthlyExportReviewList'), announcer: document.querySelector('#monthlyExportReviewAnnouncer'),
   summary: { count: document.querySelector('#monthlyExportReviewCount'), total: document.querySelector('#monthlyExportReviewTotal'), noAmountGroup: document.querySelector('#monthlyExportReviewNoAmountGroup'), noAmount: document.querySelector('#monthlyExportReviewNoAmount') },
@@ -118,6 +124,7 @@ async function showAuthenticatedUser(user) {
   try {
     authPanel.hide();
     authElements.userEmail.textContent = user.email;
+    studio.displayIdentity?.(user);
     await receiptUi.loadForUser(user);
     if (!current()) return;
     await monthlyFilingUi.loadForUser(user);

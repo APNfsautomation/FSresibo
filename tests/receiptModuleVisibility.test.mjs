@@ -12,6 +12,7 @@ globalThis.document = {
   createElement: () => element({ className: '' })
 };
 const makeElements = () => ({
+  optimizationSource: element(), optimizationSender: element(), optimizationSenderField: element(),
   receiptWorkspaceSwitcher: element(), receiptStatusControl: element(), encodingWorkspace: element(), optimizationWorkspace: element(),
   encodingTab: element(), optimizationTab: element(), optimizationStrategy: element({ value: optimizationStrategies.closest }), optimizationStrategyHelper: element(),
   list: element(), optimizationStoreFilter: element(), optimizationSearch: element(), optimizationStartDate: element(), optimizationEndDate: element(),
