@@ -478,7 +478,12 @@ export function createMonthlyFilingUi({ elements, monthlyFilingService, sharedSt
     if (!count) return feedback('There are no Active Monthly Filing receipts to export.');
     const before = activeTotalSummary(); const totalNote = before.available ? ` Active Total: ${formatMonthlyFilingCents(before.workingCents)}.` : '';
     lastDirectoryFeedback = ''; lastDirectoryDetail = '';
-    if (!await confirmAction({ title: 'Export Active Monthly Filing receipts?', message: `This will generate the Expense Detailed Report for all ${count} currently Active Monthly Filing receipt${count === 1 ? '' : 's'}.${totalNote} Unsaved changes are saved first. After the workbook is generated successfully, those receipts will be Archived and become read-only.`, confirmLabel: 'Export & Archive', cancelLabel: 'Cancel', trigger: event.currentTarget })) return;
+    const reviewPrompt=globalThis.document?.documentElement?.classList?.contains?.('studio') ? {
+      title:'Review active receipts?',
+      message:`Save the current changes to ${count} active receipt${count===1?'':'s'} before review.${totalNote} The receipts stay active until you export.`,
+      confirmLabel:'Review & arrange',cancelLabel:'Cancel',trigger:event.currentTarget
+    } : { title: 'Export Active Monthly Filing receipts?', message: `This will generate the Expense Detailed Report for all ${count} currently Active Monthly Filing receipt${count === 1 ? '' : 's'}.${totalNote} Unsaved changes are saved first. After the workbook is generated successfully, those receipts will be Archived and become read-only.`, confirmLabel: 'Export & Archive', cancelLabel: 'Cancel', trigger: event.currentTarget };
+    if (!await confirmAction(reviewPrompt)) return;
     if (isStale(owner)) return;
     // Why the review ended without a workbook when it was not the user's Cancel (a conflict, or a receipt that is gone): said instead of the cancel message.
     let stopMessage = '';

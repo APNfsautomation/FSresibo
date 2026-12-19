@@ -58,6 +58,7 @@ export function createMonthlyExportReview({ modal, backdrop, message, list, anno
     const parts = [...(list.children ?? [])].find(item => item.dataset?.receiptId === id)?.reviewParts;
     const target = [parts?.account, parts?.classification].find(select => select?.getAttribute?.('aria-invalid')) ?? parts?.account;
     if (!target || target.disabled) return false;
+    parts?.activate?.();
     target.focus?.({ preventScroll: false });
     return true;
   };
@@ -124,7 +125,7 @@ export function createMonthlyExportReview({ modal, backdrop, message, list, anno
       return new Promise(resolve => {
         session = { records, byId: new Map(records.map(record => [record.dbId, record])), labels: new Map(records.map((record, index) => [record.dbId, `Receipt ${index + 1}`])), initial: ids, order: [...ids], resolve, trigger, commit, edits: new Map(), busy: false };
         const count = records.length;
-        message.textContent = `Put the ${count} Active receipt${count === 1 ? '' : 's'} in the order of your paper copies. After the workbook is generated, ${count === 1 ? 'it is' : 'they are'} Archived and become read-only. Your Monthly Filing cards keep their current order.${commit ? ' Expense details you choose here are saved only when you choose Save Details & Export; Cancel discards them, and anything saved before this review stays saved.' : ''}`;
+        message.textContent = globalThis.document?.documentElement?.classList?.contains?.('studio') ? 'Monthly Filing · Only the workbook order changes.' : `Put the ${count} Active receipt${count === 1 ? '' : 's'} in the order of your paper copies. After the workbook is generated, ${count === 1 ? 'it is' : 'they are'} Archived and become read-only. Your Monthly Filing cards keep their current order.${commit ? ' Expense details you choose here are saved only when you choose Save Details & Export; Cancel discards them, and anything saved before this review stays saved.' : ''}`;
         modal.hidden = false;
         render(); showState();
         modalFocus?.open(modal, { trigger, fallback: trigger, onEscape: escape });

@@ -1,3 +1,4 @@
+import { installPersonal, displayIdentity } from './personal.js';
 import { appMetadata } from '../config/appMetadata.js';
 import { createTransferCenter } from './transferCenter.js';
 
@@ -134,6 +135,7 @@ export function initStudio() {
  const small = matchMedia('(max-width:980px)');
  root.classList.add('studio');
  installHeader(root, small);
+ installPersonal();
  const dock = document.createElement('div');
  dock.className = 'dock';
  dock.hidden = true;
@@ -244,7 +246,7 @@ export function initStudio() {
  $('#optimizationSearch').placeholder = 'Search store, invoice or TIN';
  $('#optimizationSort option').textContent = 'Receipt order';
  return {
-   renderSelection, decorateRow, center: createTransferCenter(),
+   displayIdentity, renderSelection, decorateRow, center: createTransferCenter(),
    exportTrigger: () => $(small.matches ? '#excelMobile' : '#ticketExcel')
  };
 }

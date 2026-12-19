@@ -127,7 +127,8 @@ test('Incoming notice, confirmed acceptance, badge and logout cleanup', async t 
   await f.click(actions.children.at(-1));
   assert.equal(e.transferNotice.hidden, true);
   assert.equal(f.rows().length, 1);
-  assert.equal(f.rows()[0].part('.summary-store').children[0].textContent, 'Transferred');
+  assert.equal(f.rows()[0].part('.summary-store').children[0].textContent, 'Market');
+  assert.equal(f.rows()[0].part('.summary-store').children[1].textContent, 'Transferred');
   assert.equal(f.rows()[0].dataset.receivedTransferId, 'batch');
   f.ui.clearForLogout();
   assert.equal(e.transferDialog.open, false);
