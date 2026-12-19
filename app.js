@@ -122,6 +122,7 @@ async function showAuthenticatedUser(user) {
   try {
     authPanel.hide();
     authElements.userEmail.textContent = user.email;
+    studio.displayIdentity?.(user);
     await receiptUi.loadForUser(user);
     if (!current()) return;
     await monthlyFilingUi.loadForUser(user);

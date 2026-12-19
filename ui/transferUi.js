@@ -55,9 +55,9 @@ export function createTransferUi({ dialog, center, selection, reconcile, service
     for (const batch of review ? [review.current] : batches) {
       const card = node('article', '', 'transfer-card');
       const header = node('div', '', 'transfer-line');
-      header.append(node('strong', (batch.incoming ? 'From ' : 'To ') + batch.peer),
+      header.append(node('strong', (batch.incoming ? 'From ' : 'To ') + (batch.peerName || batch.peer)),
         node('span', batch.state, 'transfer-state ' + batch.state));
-      const meta = node('small', time.format(new Date(batch.sentAt)));
+      const meta = node('small', (batch.peerName ? batch.peer + ' · ' : '') + time.format(new Date(batch.sentAt)));
       if (batch.resolvedAt) meta.textContent += ' · ' + batch.state + ' ' + time.format(new Date(batch.resolvedAt));
       const details = node('details', '');
       const items = node('ul', '', 'transfer-items');
@@ -99,7 +99,9 @@ export function createTransferUi({ dialog, center, selection, reconcile, service
       const count = next.filter(b => b.incoming && b.state === 'pending').reduce((n, b) => n + b.count, 0);
       inbox.textContent = count ? 'Transfers (' + count + ')' : 'Transfers';
       notice.hidden = !count;
-      notice.textContent = count ? label(count) + ' waiting for you · Review transfers' : '';
+      const pending = next.filter(b => b.incoming && b.state === 'pending');
+      const from = pending.length === 1 && pending[0].peerName ? ' from ' + pending[0].peerName : '';
+      notice.textContent = count ? label(count) + from + ' waiting for you · Review transfers' : '';
       batches = next;
       if (dialog.open && !draft && (hasChanges || force)) renderHistory();
       // Only reconcile batches that actually changed. Never reload the workspace or discard drafts.
@@ -166,7 +168,12 @@ export function createTransferUi({ dialog, center, selection, reconcile, service
     report('Verifying your password…');
     try {
       if (!current()) throw new Error('Selection changed. Close and select again.');
-      const result = await service.send({ user, email: email.value, password: password.value, rows: selected.rows, current });
+      const result = await service.send({ user, email: email.value, password: password.value, rows: selected.rows, current,
+        confirmRecipient: recipient => window.confirm([
+          'Transfer ' + label(selected.rows.length) + ' to this account?',
+          recipient.peerName, recipient.email
+        ].filter(Boolean).join('\n'))
+      });
       if (token !== view) return;
       if (!previous) previous = new Map();
       selected.remove();

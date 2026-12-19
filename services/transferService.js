@@ -40,7 +40,7 @@ export function createTransferService(resolveClient = getSupabaseClient, createP
       if (!['accept', 'decline', 'cancel'].includes(action)) throw new Error('Invalid transfer decision.');
       return call(await resolveClient(), action, { id });
     },
-    async send({ user, email, password, rows, current }) {
+    async send({ user, email, password, rows, current, confirmRecipient }) {
       const recipient = email.trim().toLowerCase();
       if (!recipient || recipient === user.email.trim().toLowerCase()) throw new Error('Enter another user’s email address.');
       if (!password) throw new Error('Enter your password.');
@@ -54,6 +54,10 @@ export function createTransferService(resolveClient = getSupabaseClient, createP
         const { data, error } = await proof.auth.signInWithPassword({ email: user.email, password });
         if (error || !data?.session || data.user?.id !== user.id) throw new Error('Could not verify your password. Try again.');
         if (!current()) throw new Error('Selection or account changed.');
+        if (confirmRecipient) {
+          const peer = await call(proof, 'preview', { email: recipient, nonce, items });
+          if (!current() || !confirmRecipient(peer)) throw new Error('Transfer canceled. No receipts were sent.');
+        }
         return await call(proof, 'send', { email: recipient, nonce, items });
       } finally {
         try { await proof.auth.signOut({ scope: 'local' }); } catch { /* The proof is memory-only. */ }

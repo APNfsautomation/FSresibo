@@ -573,7 +573,10 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
     badge.className = 'transfer-origin';
     badge.textContent = 'Transferred';
     badge.title = 'Received by transfer. See Transfers for the sender and date.';
-    container.prepend(badge);
+    const name = document.createElement('span');
+    name.className = 'storeName';
+    name.textContent = container.textContent;
+    container.replaceChildren(name, badge);
   };
   const refreshSummary = row => {
     const id = row.dataset.receiptId || '1';
@@ -1652,6 +1655,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
     const first = expenseIncompleteIds(session).map(id => arrangementOrder(session).indexOf(id)).filter(index => index >= 0).sort((a, b) => a - b)[0];
     if (first === undefined) return false;
     const parts = [...elements.exportReviewList.children].find(item => item.dataset?.receiptId === arrangementOrder(session)[first])?.reviewParts;
+    parts?.activate?.();
     const target = [parts?.account, parts?.classification].find(select => select?.getAttribute?.('aria-invalid')) ?? parts?.account;
     if (!target || target.disabled) return false;
     target.focus?.({ preventScroll: false });
@@ -1952,7 +1956,9 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
       exportSession = { selection: reviewed, mode, entries, baseline, notes, needsAck: soft.length > 0, acknowledged: false, edits: new Map() };
       const alreadyPrepared = exportRunner.uncertainIds().some(id => entries.some(entry => entry.dbId === id));
       const incomplete = expenseIncompleteIds(exportSession).length;
-      elements.exportConfirmMessage.textContent = `${incomplete ? `${incomplete} receipt${incomplete === 1 ? ' needs' : 's need'} an Expense Account and a Classification of Expense. Complete them below; they are saved when you choose Save Details & Export. ` : ''}Export ${entries.length} selected receipt${entries.length === 1 ? '' : 's'}? After the export is prepared, these receipts will be marked as Consumed and excluded from future optimization.${alreadyPrepared ? ' A workbook for some of them was already prepared earlier and its status update could not be confirmed. The database now confirms they are still Available. Exporting again downloads another workbook.' : ''}`;
+      elements.exportConfirmMessage.textContent = studio && !alreadyPrepared
+        ? 'Receipt Optimization · Consumed receipts are excluded from future matches.'
+        : `${incomplete ? `${incomplete} receipt${incomplete === 1 ? ' needs' : 's need'} an Expense Account and a Classification of Expense. Complete them below; they are saved when you choose Save Details & Export. ` : ''}Export ${entries.length} selected receipt${entries.length === 1 ? '' : 's'}? After the export is prepared, these receipts will be marked as Consumed and excluded from future optimization.${alreadyPrepared ? ' A workbook for some of them was already prepared earlier and its status update could not be confirmed. The database now confirms they are still Available. Exporting again downloads another workbook.' : ''}`;
       elements.exportConfirmModal.hidden = false;
       renderReview();
       showReviewState();

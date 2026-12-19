@@ -10,6 +10,7 @@ declare
   target text:=b::text||'@example.invalid';
 begin
   insert into auth.users(id,email,email_confirmed_at) select id,id::text||'@example.invalid',now() from unnest(array[a,b,c]) id;
+  update auth.users set raw_user_meta_data=jsonb_build_object('display_name',case when id=a then 'Sender' else 'Receiver' end) where id in (a,b);
   insert into auth.sessions(id,user_id,created_at) values(sa,a,now()),(sb,b,now()),(sc,c,now());
   insert into public.receipts(id,user_id,store_name,amount,is_on_hold,status) values
     (r1,a,'Transfer test',100.50,false,'available'),(r2,a,'Test blank',null,false,'available'),
@@ -37,6 +38,12 @@ begin
     reset role;
     insert into auth.mfa_amr_claims(id,session_id,authentication_method,created_at,updated_at) values(gen_random_uuid(),proof,'password',now(),now());
     set local role authenticated;
+    response:=public.receipt_transfer_action('preview',payload);
+    if response is distinct from jsonb_build_object('peerName','Receiver','email',target) then raise exception 'incorrect preview'; end if;
+    begin
+      perform public.receipt_transfer_action('send',jsonb_set(payload,'{email}',to_jsonb(c::text||'@example.invalid')));
+      raise exception 'changed recipient accepted';
+    exception when others then if sqlerrm<>'Recipient unavailable' then raise; end if; end;
     foreach bad in array array[to_jsonb(held),to_jsonb(spent),to_jsonb(foreign_id),to_jsonb(r1),to_jsonb(gen_random_uuid())] loop
       begin
         perform public.receipt_transfer_action('send',jsonb_set(payload,'{items,1,id}',bad));
@@ -87,6 +94,7 @@ begin
     exception when others then if sqlerrm<>'Transfer unavailable or already resolved' then raise; end if; end;
     perform set_config('request.jwt.claims',jsonb_build_object('sub',b,'session_id',sb,'role','authenticated')::text,true);
     if exists(select 1 from public.receipts where id in (r1,r2)) then raise exception 'premature receipt visibility'; end if;
+    if public.receipt_transfer_action('list')->0->>'peerName' is distinct from 'Sender' then raise exception 'missing sender'; end if;
     if public.receipt_transfer_action('list')->0->>'state' is distinct from 'pending' then raise exception 'no notification'; end if;
     if decision='cancel' then perform set_config('request.jwt.claims',jsonb_build_object('sub',a,'session_id',sa,'role','authenticated')::text,true); end if;
     perform public.receipt_transfer_action(decision,response);

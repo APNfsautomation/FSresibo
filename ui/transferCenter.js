@@ -54,8 +54,8 @@ export function createTransferCenter() {
       const info = create('span', '');
       const status = active === 2 ? batch.state : date.format(new Date(batch.sentAt));
       const count = batch.count + (batch.count === 1 ? ' receipt' : ' receipts');
-      info.append(create('b', '', prefix + batch.peer), create('small', '', count + ' · ' + status));
-      const avatar = create('span', 'transferAvatar', batch.peer.slice(0, 1).toUpperCase());
+      info.append(create('b', '', prefix + (batch.peerName || batch.peer)), ...(batch.peerName ? [create('small', '', batch.peer)] : []), create('small', '', count + ' · ' + status));
+      const avatar = create('span', 'transferAvatar', (batch.peerName || batch.peer).slice(0, 1).toUpperCase());
       avatar.setAttribute('aria-hidden', 'true');
       button.append(avatar, info, create('strong', '', pesos.format(batch.amount)));
       button.onclick = () => {

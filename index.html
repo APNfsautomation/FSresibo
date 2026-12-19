@@ -65,6 +65,7 @@
           <button class="navigation-item" id="transferInbox" type="button" aria-haspopup="dialog">Transfers</button>
         </nav>
         <div class="account" id="accountSlot">
+          <button class="ghost" type="button" id="editProfile">Edit profile</button>
           <span class="user-email" id="userEmail"></span>
           <span class="session-feedback" id="sessionFeedback" role="status"></span>
           <div class="account-controls"><label class="theme-control" for="themePreference"><span class="theme-label">Theme</span><select id="themePreference"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><button class="ghost" id="logout" type="button">Log out</button></div>
@@ -75,10 +76,10 @@
         <header class="studioBar">
           <div class="studioLogo"><i></i><span></span></div>
           <nav class="studioNav" aria-label="Workspaces"></nav>
-          <span class="environment"></span>
+          <span id="mobileGreeting"></span><span class="environment"></span>
           <button id="modeSwitch" type="button" aria-label="Toggle light and dark mode"></button>
           <button id="bell" type="button" aria-label="Review transfers" aria-haspopup="dialog"><b hidden></b></button>
-          <details class="accountMenu"><summary>Account</summary></details>
+          <details class="accountMenu"><summary><span class="identity"><b id="greeting"></b><small id="accountEmail"></small></span></summary></details>
         </header>
 
       <div role="status" aria-live="polite"><button class="transfer-notice" id="transferNotice" type="button" hidden></button></div>

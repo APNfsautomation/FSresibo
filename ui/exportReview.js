@@ -1,3 +1,4 @@
+import { presentReview, clearReview } from './reviewStudio.js';
 // Presentation of the Review & Arrange dialog (CP10-C3E-2): the numbered receipt list, the reorder controls, the summary and the acknowledgement.
 // It holds no export, selection or database logic. The caller owns the order (an array of receipt ids) and passes a model to render().
 //
@@ -163,7 +164,7 @@ export function createExportReview({ list, announcer, summary, acknowledgement, 
     moves.append(up, down);
     item.append(position, details, amount, moves);
     if (expenseBlock) item.append(expenseBlock);
-    item.reviewParts = { handle: item, row: item, up, down, position, amount, ...selects }; // `handle` is kept as the name of the keyboard target
+    item.reviewParts = { handle: item, row: item, up, down, position, amount, expenseBlock, ...selects }; // `handle` is kept as the name of the keyboard target
     return item;
   };
 
@@ -200,6 +201,7 @@ export function createExportReview({ list, announcer, summary, acknowledgement, 
         acknowledgement.text.textContent = next.acknowledgement?.text ?? '';
         acknowledgement.input.checked = Boolean(next.acknowledgement?.checked);
       }
+      presentReview(list,items,next.rows,focusAfter?.id);
       restoreFocus(items);
       return items;
     },
@@ -216,6 +218,7 @@ export function createExportReview({ list, announcer, summary, acknowledgement, 
       pointer.cancel({ silent: true });
       model = { rows: [] };
       focusAfter = null;
+      clearReview(list);
       list?.replaceChildren();
       if (announcer) announcer.textContent = '';
       if (acknowledgement?.group) { acknowledgement.group.hidden = true; acknowledgement.input.checked = false; }
