@@ -13,7 +13,7 @@ const change = async (input, value) => { input.value = value; await input.emit('
 const search = async (fixture, value) => { fixture.elements.encodingSearch.value = value; await fixture.elements.encodingSearch.emit('input'); await new Promise(resolve => setTimeout(resolve, 155)); };
 
 test('Encoding filter defaults, count and blank values are display-only', () => {
-  assert.deepEqual(defaultEncodingFilterState(), { search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
+  assert.deepEqual(defaultEncodingFilterState(), { source: '', sender: '', search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
   assert.equal(encodingFilterCount(defaultEncodingFilterState()), 0);
   assert.equal(encodingFilterCount({ ...defaultEncodingFilterState(), search: ' hi ', expenseAccount: 'Project Expense', maxAmount: ' ' }), 2);
 });

@@ -19,6 +19,9 @@ import { formatTinForDisplay } from '../domain/tinFormat.js';
 import { classificationOptions, expenseAccountOptions, expenseFieldLabels, isClassification, isExpenseAccount } from '../domain/expenseClassification.js';
 import { createReceiptExportRunner, preflightExport, preflightMessage, snapshotProblemMessage, unsavedValuesNotice } from './receiptExport.js';
 
+import { createTransferUi } from './transferUi.js';
+import { validateTransfer } from '../services/transferService.js';
+
 const draftKey = 'receipt-match-draft-v2';
 const money = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 const dateFormatter = new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' });
@@ -51,9 +54,9 @@ export function createOptimizationStrategyState({ select, helper, optimizationSt
   };
   return { getActiveStrategy, setActiveStrategy, restoreActiveStrategy };
 }
-export const defaultOptimizationToolbarState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', sort: 'default', status: 'available' });
+export const defaultOptimizationToolbarState = () => ({ source: '', sender: '', search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', sort: 'default', status: 'available' });
 // Encoding filters are display-only and account-session-local. The receipt status and amount compartment are existing, separate controls.
-export const defaultEncodingFilterState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
+export const defaultEncodingFilterState = () => ({ source: '', sender: '', search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
 export const encodingFilterCount = state => Object.keys(defaultEncodingFilterState()).filter(key => String(state?.[key] ?? '').trim()).length;
 export const normalizeOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 export const readableOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ');
@@ -187,6 +190,9 @@ export function buildOptimizationView(entries, state) {
   const query = normalizeOptimizationText(state.search);
   const visible = entries.filter(entry => {
     const { receipt } = entry;
+    if (state.source === 'own' && receipt.receivedTransferId) return false;
+    if (state.source === 'received' && (!receipt.receivedTransferId ||
+        (state.sender && state.sender !== entry.sender))) return false;
     const matchesStatus = status === 'all' || normalizeReceiptStatus(receipt.status) === status;
     const matchesSearch = !query || [receipt.store, receipt.invoice, receipt.tin, receipt.address, entry.receiptId, `Receipt ${entry.receiptId}`].some(value => normalizeOptimizationText(value).includes(query));
     if (!matchesStatus || !matchesSearch || (state.store && normalizeOptimizationText(receipt.store) !== state.store)) return false;
@@ -312,7 +318,7 @@ export function combineStoreProfiles(sharedProfiles, historyProfiles) {
   return [...shared, ...historyProfiles.filter(profile => !sharedIds.has(identity(profile))).map(profile => ({ ...profile, source: 'history', normalizedStore: profile.normalizedStore || normalizeStoreText(profile.store) }))];
 }
 
-export function createReceiptUi({ elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
+export function createReceiptUi({ studio, elements, findBest, optimizationStrategies, toCents, scanPrintedDetails, downloadSelectedReceipts, receiptService, sharedStoreService = {}, transferService, confirmAction = async () => false, modalFocus = null, poolOptimizer = createPoolOptimizerClient() }) {
   let currentUser;
   // The optimizer result: { entries: [{ dbId, receiptId, label, used }] } in export order, or null. Saved receipts are identified by database id.
   // An unsaved draft has no id yet: it is kept (by its receipt number) so export can explain why it is blocked instead of silently dropping it.
@@ -431,7 +437,57 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   const strategyStorageKey = () => currentUser?.id ? `fsresibo-optimization-strategy-${currentUser.id}` : null;
   const { getActiveStrategy, setActiveStrategy, restoreActiveStrategy } = createOptimizationStrategyState({ select: elements.optimizationStrategy, helper: elements.optimizationStrategyHelper, optimizationStrategies, storage: sessionStorage, storageKey: strategyStorageKey });
   const hasActiveToolbarState = state => Object.entries(defaultOptimizationToolbarState()).some(([key, value]) => state[key] !== value);
+  // Group accepted batches by sender email. Only opaque batch IDs enter toolbar storage.
+  let senders = new Map();
+  let historyReady = false;
+  const onHistory = batches => {
+    if (!batches) {
+      senders.clear();
+      historyReady = false;
+      return;
+    }
+    const next = new Map(), groups = new Map();
+    for (const batch of batches) {
+      if (!batch.incoming || batch.state !== 'accepted' || !batch.peer) continue;
+      const email = batch.peer.toLowerCase();
+      // The transfer list is newest first. Retain the oldest batch key across new transfers.
+      if (!groups.has(email)) groups.set(email, { label: batch.peerName ? batch.peerName + ' · ' + batch.peer : batch.peer });
+      const group = groups.get(email);
+      group.key = batch.id;
+      next.set(batch.id, group);
+    }
+    if (historyReady && next.size === senders.size && [...next].every(([id, g]) =>
+      senders.get(id)?.label === g.label && senders.get(id)?.key === g.key)) return;
+    historyReady = true;
+    senders = next;
+    if (encodingFilterState.source === 'received') refreshEncodingCards();
+    if (toolbarState.source === 'received') refreshOptimizationCards();
+  };
+  const readSource = mode => {
+    const source = elements[mode + 'Source'].value || '';
+    return { source, sender: source === 'received' ? elements[mode + 'Sender'].value || '' : '' };
+  };
+  const showSource = (mode, state, entries) => {
+    const select = elements[mode + 'Sender'];
+    elements[mode + 'Source'].value = state.source;
+    elements[mode + 'SenderField'].hidden = state.source !== 'received';
+    const counts = new Map();
+    if (state.source === 'received') {
+      for (const entry of entries) {
+        if (!entry.sender || (toolbarState.status !== 'all' && entry.receipt.status !== toolbarState.status)) continue;
+        counts.set(entry.sender, (counts.get(entry.sender) || 0) + 1);
+      }
+      if (state.sender && !counts.has(state.sender)) counts.set(state.sender, 0);
+    }
+    const options = [...counts].map(([key, count]) =>
+      new Option((senders.get(key)?.label || 'Sender unavailable') + ' (' + count + ')', key));
+    options.sort((a,b) => a.label.localeCompare(b.label));
+    select.replaceChildren(new Option('All senders', ''), ...options);
+    select.value = state.sender;
+    select.disabled = !options.length;
+  };
   const readToolbarState = () => ({
+    ...readSource('optimization'),
     search: elements.optimizationSearch.value,
     store: elements.optimizationStoreFilter.value,
     startDate: elements.optimizationStartDate.value,
@@ -451,6 +507,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     elements.receiptStatusFilter.value = toolbarState.status;
   };
   const readEncodingFilterState = () => ({
+    ...readSource('encoding'),
     search: elements.encodingSearch.value,
     store: elements.encodingStoreFilter.value,
     startDate: elements.encodingStartDate.value,
@@ -556,6 +613,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       amountCents: amountValue ? toCents(amountValue) : null,
       status: normalizeReceiptStatus(row.dataset.receiptStatus),
       onHold: receiptOnHold(row),
+      transferred: Boolean(row.dataset.receivedTransferId),
       open: row.open,
       outsideRange: row.classList.contains('is-outside-range'),
       outsideFilters: row.dataset.encodingOutsideExtraFilters === '1',
@@ -564,6 +622,16 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   };
   const receiptStatus = row => normalizeReceiptStatus(row.dataset.receiptStatus);
   const receiptOnHold = row => row.dataset.receiptOnHold === '1';
+  const addTransferBadge = container => {
+    const badge = document.createElement('span');
+    badge.className = 'transfer-origin';
+    badge.textContent = 'Transferred';
+    badge.title = 'Received by transfer. See Transfers for the sender and date.';
+    const name = document.createElement('span');
+    name.className = 'storeName';
+    name.textContent = container.textContent;
+    container.replaceChildren(name, badge);
+  };
   const refreshSummary = row => {
     const id = row.dataset.receiptId || '1';
     const store = row.querySelector('.receipt-store').value.trim() || 'Store not set';
@@ -572,11 +640,14 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const summaryStore = row.querySelector('.summary-store');
     summaryStore.textContent = store;
     summaryStore.title = store;
+    if (row.dataset.receivedTransferId) addTransferBadge(summaryStore);
     row.querySelector('.summary-amount').textContent = format(amount);
     refreshSummaryAccessibleName(row);
   };
   const updateExportAction = () => {
     const count = selection ? selection.entries.length : 0;
+    if (elements.transferSelected) elements.transferSelected.disabled = count === 0;
+    if (elements.manualTransferSelected) elements.manualTransferSelected.disabled = manualIds.length === 0;
     elements.exportSelected.disabled = count === 0;
     elements.exportSelected.textContent = `Export Selected (${count})`;
     if (elements.manualExportSelected) {
@@ -584,6 +655,21 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       elements.manualExportSelected.textContent = `Export Selected (${manualIds.length})`;
     }
     renderManualSummary();
+    if (studio) {
+      const manual = exportMode === 'manual';
+      const saved = manual ? savedReceiptsById() : null;
+      // Use the active export snapshot, including rows hidden by the current filters.
+      const rows = (exportSource()?.entries ?? []).map(entry => {
+        const receipt = manual ? saved.get(entry.dbId) : entry.used;
+        return {
+          store: receipt?.store, amount: receipt?.amount, label: entry.label,
+          remove: manual ? () => {
+            if (manualIds.includes(entry.dbId)) toggleManualReceipt(entry.dbId, entry.label);
+          } : null
+        };
+      });
+      studio.renderSelection(rows, manual);
+    }
   };
   // Edit pins (presentation only, never stored): a receipt being added or edited stays visible even when its amount is outside the selected
   // amount range. A pin overrides the amount range only, never the Available/Consumed view. Pins are released by collapsing the receipt, a successful
@@ -660,6 +746,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   const refreshEncodingCards = () => {
     // Search/filter never changes DOM row order, receipt numbers, saved values, export selection or the optimizer's candidate pool.
     const entries = optimizationEntries();
+    showSource('encoding', encodingFilterState, entries);
     updateEncodingStoreOptions(entries);
     const { visible, validation } = buildOptimizationView(entries, { ...encodingFilterState, status: toolbarState.status, sort: 'default' });
     const matchedRows = new Set(visible.map(entry => entry.row));
@@ -774,7 +861,8 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
   };
   const optimizationEntries = () => [...elements.list.children].map((row, index) => {
     const receipt = { ...rowValues(row), status: receiptStatus(row), isOnHold: receiptOnHold(row) };
-    return { row, index, receipt, receiptId: row.dataset.receiptId || String(index + 1), date: calendarReceiptDate(receipt.receiptDate), amount: toCents(receipt.amount) };
+    receipt.receivedTransferId = row.dataset.receivedTransferId;
+    return { row, index, receipt, sender: senders.get(receipt.receivedTransferId)?.key, receiptId: row.dataset.receiptId || String(index + 1), date: calendarReceiptDate(receipt.receiptDate), amount: toCents(receipt.amount) };
   });
   const updateEncodingStoreOptions = entries => {
     const selected = encodingFilterState.store;
@@ -869,7 +957,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     if (elements.bestMatchCard) elements.bestMatchCard.hidden = manual;
     if (elements.bestMatchResult) elements.bestMatchResult.hidden = manual;
     if (elements.manualPanel) elements.manualPanel.hidden = !manual;
-    if (elements.optimizationHeading) elements.optimizationHeading.textContent = manual ? 'My Receipt Manual Selection' : 'My Receipt Optimization';
+    if (elements.optimizationHeading) elements.optimizationHeading.textContent = studio ? 'Receipt optimization' : manual ? 'My Receipt Manual Selection' : 'My Receipt Optimization';
   };
   const setExportMode = mode => {
     exportMode = mode === 'manual' ? 'manual' : 'best-match';
@@ -886,6 +974,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       setManualFeedback(`${pruned.removed.length} selected receipt${pruned.removed.length === 1 ? ' is' : 's are'} no longer selectable (Consumed, On Hold or missing) and ${pruned.removed.length === 1 ? 'was' : 'were'} removed from the selection.`, 'warning');
     }
     const entries = optimizationEntries();
+    showSource('optimization', toolbarState, entries);
     updateStoreOptions(entries);
     syncToolbarControls();
     const { visible, validation } = buildOptimizationView(entries, toolbarState);
@@ -912,6 +1001,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       card.querySelector('.compact-hold-status').hidden = !held;
       card.classList.toggle('is-on-hold', held);
       card.querySelector('.compact-store').textContent = entry.receipt.store.trim() || 'Store not set';
+      if (entry.row.dataset.receivedTransferId) addTransferBadge(card.querySelector('.compact-store'));
       card.querySelector('.compact-date').textContent = formatDate(entry.receipt.receiptDate);
       // A blank amount is shown as "No amount" in Manual Selection (it is valid there and must never look like zero).
       card.querySelector('.compact-amount').textContent = manualMode && parseMoneyAmount(entry.receipt.amount).blank ? 'No amount' : format(entry.amount);
@@ -939,6 +1029,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       card.querySelector('.compact-restore').hidden = !consumed;
       if (consumed) card.querySelector('.compact-restore').addEventListener('click', event => restoreReceipt(entry.index, event.currentTarget));
       else card.querySelector('.compact-edit').addEventListener('click', event => openEditModal(entry.index, event.currentTarget));
+      studio?.decorateRow(card, entry.receipt);
       fragment.append(card);
     });
     elements.optimizationList.replaceChildren(fragment);
@@ -1122,6 +1213,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     makeTemplateIdsUnique(row, `receipt-${++receiptDomSequence}`);
     installReceiptSummaryTooltips(row);
     if (values.dbId) row.dataset.receiptDbId = values.dbId;
+    if (values.receivedTransferId) row.dataset.receivedTransferId = values.receivedTransferId;
     if (values.updatedAt) row.dataset.receiptUpdatedAt = values.updatedAt;
     row.dataset.receiptStatus = normalizeReceiptStatus(values.status);
     row.dataset.receiptOnHold = values.isOnHold === true ? '1' : '0';
@@ -1620,6 +1712,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const first = expenseIncompleteIds(session).map(id => arrangementOrder(session).indexOf(id)).filter(index => index >= 0).sort((a, b) => a - b)[0];
     if (first === undefined) return false;
     const parts = [...elements.exportReviewList.children].find(item => item.dataset?.receiptId === arrangementOrder(session)[first])?.reviewParts;
+    parts?.activate?.();
     const target = [parts?.account, parts?.classification].find(select => select?.getAttribute?.('aria-invalid')) ?? parts?.account;
     if (!target || target.disabled) return false;
     target.focus?.({ preventScroll: false });
@@ -1813,6 +1906,77 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     refreshOptimizationCards();
     setManualFeedback(`${snapshotProblemMessage(problems, { stage, mode: 'manual' })}${note ? ` ${note}` : ''}`, 'warning');
   };
+  const transferBusy = () => savePending || editSavePending || exportReviewPending || exportPending ||
+    Boolean(exportSession || calculationRun || importPending) || !elements.editModal.hidden;
+  const removeTransferred = ids => {
+    const removed = new Set(ids);
+    for (const row of [...elements.list.children]) {
+      if (removed.has(row.dataset.receiptDbId)) row.remove();
+    }
+    storeSourceReceipts = storeSourceReceipts.filter(item => !removed.has(item.dbId));
+    rebuildStoreProfiles();
+    setManualIds(manualIds.filter(id => !removed.has(id)));
+    clearSelection();
+    showEmpty();
+    refreshReceiptIds();
+    refreshEncodingCards();
+    refreshOptimizationCards();
+  };
+  const transferSelection = () => {
+    const source = exportSource();
+    const generation = sessionGeneration;
+    if (transferBusy() || !source) return setExportFeedback('Finish the current operation and select saved receipts first.', 'warning');
+    if (!preflightSelection().ok) return setExportFeedback('Save any edits and select only Available receipts that are not On Hold.', 'warning');
+    const reference = savedReceiptsById();
+    const entries = exportEntries();
+    let rows;
+    try { rows = validateTransfer(entries, reference, entries.map(entry => reference.get(entry.dbId)).filter(Boolean)); }
+    catch (error) { return setExportFeedback(error.message, 'warning'); }
+    return {
+      rows,
+      current: () => sessionGeneration === generation && source === exportSource() && !transferBusy() &&
+        preflightSelection().ok && rows.every(row => savedReceiptsById().get(row.dbId)?.updatedAt === row.updatedAt),
+      remove: () => removeTransferred(rows.map(row => row.dbId))
+    };
+  };
+  const reconcileTransfers = async (ids, current) => {
+    if (transferBusy()) return false;
+    const generation = sessionGeneration;
+    const found = new Map();
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = await receiptService.loadReceiptsByIds(ids.slice(i, i + 50));
+      if (!current() || generation !== sessionGeneration || transferBusy()) return false;
+      for (const row of chunk) found.set(row.dbId, row);
+    }
+    const existing = new Map([...elements.list.children].map(row => [row.dataset.receiptDbId, row]));
+    const removed = [];
+    let added = false;
+    for (const id of ids) {
+      const row = existing.get(id);
+      const saved = found.get(id);
+      if (!saved && row) {
+        if (unsavedKind(row)) {
+          setFeedback(elements.encodingFeedback, 'A transferred receipt has local edits. Copy those edits before refreshing. The original is locked.', 'warning');
+          knownMissingIds.add(id);
+          continue;
+        }
+        removed.push(id);
+      } else if (saved && !row) {
+        knownMissingIds.delete(id);
+        upsertStoreSourceReceipt(saved);
+        addReceipt(saved, { refresh: false });
+        added = true;
+      } else if (saved && row && !unsavedKind(row)) {
+        if (saved.receivedTransferId) row.dataset.receivedTransferId = saved.receivedTransferId;
+        applySavedToScreen(saved);
+      }
+    }
+    if (removed.length || added) removeTransferred(removed);
+    return true;
+  };
+  const transfers = elements.transferDialog?.showModal ? createTransferUi({
+    dialog: elements.transferDialog, onHistory, center: studio?.center, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
+  }) : null;
   const openExportConfirmation = async () => {
     if (exportPending || exportReviewPending) return;
     const source = exportSource();
@@ -1823,7 +1987,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     const reviewed = source;
     const mode = exportMode; // the mode and selection this review belongs to: checked again after every await
     const generation = sessionGeneration; // and the session: an answer for an earlier account opens nothing and says nothing
-    const button = exportButton();
+    const button = studio?.exportTrigger?.() ?? exportButton();
     const entries = exportEntries();
     exportReviewPending = true;
     button.setAttribute('aria-busy', 'true');
@@ -1849,7 +2013,9 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       exportSession = { selection: reviewed, mode, entries, baseline, notes, needsAck: soft.length > 0, acknowledged: false, edits: new Map() };
       const alreadyPrepared = exportRunner.uncertainIds().some(id => entries.some(entry => entry.dbId === id));
       const incomplete = expenseIncompleteIds(exportSession).length;
-      elements.exportConfirmMessage.textContent = `${incomplete ? `${incomplete} receipt${incomplete === 1 ? ' needs' : 's need'} an Expense Account and a Classification of Expense. Complete them below; they are saved when you choose Save Details & Export. ` : ''}Export ${entries.length} selected receipt${entries.length === 1 ? '' : 's'}? After the export is prepared, these receipts will be marked as Consumed and excluded from future optimization.${alreadyPrepared ? ' A workbook for some of them was already prepared earlier and its status update could not be confirmed. The database now confirms they are still Available. Exporting again downloads another workbook.' : ''}`;
+      elements.exportConfirmMessage.textContent = studio && !alreadyPrepared
+        ? 'Receipt Optimization · Consumed receipts are excluded from future matches.'
+        : `${incomplete ? `${incomplete} receipt${incomplete === 1 ? ' needs' : 's need'} an Expense Account and a Classification of Expense. Complete them below; they are saved when you choose Save Details & Export. ` : ''}Export ${entries.length} selected receipt${entries.length === 1 ? '' : 's'}? After the export is prepared, these receipts will be marked as Consumed and excluded from future optimization.${alreadyPrepared ? ' A workbook for some of them was already prepared earlier and its status update could not be confirmed. The database now confirms they are still Available. Exporting again downloads another workbook.' : ''}`;
       elements.exportConfirmModal.hidden = false;
       renderReview();
       showReviewState();
@@ -2077,6 +2243,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     // Every sign-in is a new session (the same account again included). Whatever an earlier session left on screen is wiped first, and an earlier session's late
     // answers (its load, its Company Directory list, its legacy import) are stale: they render nothing and say nothing under the next account (Issue #27, AUTH-10).
     async loadForUser(user) {
+      transfers?.stop();
       cancelCalculation();
       resetSaveState();
       const generation = ++sessionGeneration;
@@ -2104,6 +2271,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       restoreActiveStrategy();
       showEmpty();
       setWorkspace('encoding');
+      transfers?.start(user);
     },
     consumeLegacyWorkspace() {
       const key = workspaceStorageKey();
@@ -2116,7 +2284,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
     },
     setWorkspace,
     setModuleVisible,
-    clearForLogout() { cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; encodingFilterState = defaultEncodingFilterState(); clearTimeout(encodingSearchDebounce); elements.encodingMoreFilters.open = false; syncEncodingFilterControls(); storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
+    clearForLogout() { transfers?.stop(); cancelCalculation(); sessionGeneration += 1; resetSaveState(); currentUser = undefined; sharedStoreProfiles = []; toolbarState = defaultOptimizationToolbarState(); encodingDisplayState = { compartment: 'all' }; encodingFilterState = defaultEncodingFilterState(); clearTimeout(encodingSearchDebounce); elements.encodingMoreFilters.open = false; syncEncodingFilterControls(); storeSourceReceipts = []; rebuildStoreProfiles(); syncToolbarControls(); elements.encodingAmountCompartment.value = 'all'; setActiveStrategy(optimizationStrategies.closest, { persist: false }); elements.list.replaceChildren(); elements.target.value = ''; endTransientAccountState(); clearSelection(); refreshReceiptIds(); refreshEncodingCards(); refreshOptimizationCards(); showEmpty(); closeEditModal(); closeExportConfirmation({ force: true }); },
     importLegacyDraft,
     start() {
       renderEncodingAmountCompartmentOptions();
@@ -2130,7 +2298,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
         const generation = sessionGeneration;
         encodingSearchDebounce = setTimeout(() => { if (generation === sessionGeneration) applyEncodingFilterChange(); }, 120);
       });
-      [elements.encodingStoreFilter, elements.encodingStartDate, elements.encodingEndDate, elements.encodingMinAmount, elements.encodingMaxAmount, elements.encodingExpenseAccountFilter, elements.encodingClassificationFilter, elements.encodingHoldFilter].forEach(field => field.addEventListener('change', applyEncodingFilterChange));
+      [elements.encodingSource, elements.encodingSender, elements.encodingStoreFilter, elements.encodingStartDate, elements.encodingEndDate, elements.encodingMinAmount, elements.encodingMaxAmount, elements.encodingExpenseAccountFilter, elements.encodingClassificationFilter, elements.encodingHoldFilter].forEach(field => field.addEventListener('change', applyEncodingFilterChange));
       [elements.encodingMinAmount, elements.encodingMaxAmount].forEach(field => field.addEventListener('input', applyEncodingFilterChange));
       elements.clearEncodingSearch.addEventListener('click', () => { clearTimeout(encodingSearchDebounce); elements.encodingSearch.value = ''; applyEncodingFilterChange(); elements.encodingSearch.focus(); });
       elements.clearEncodingFilters.addEventListener('click', clearEncodingFilters);
@@ -2168,7 +2336,7 @@ export function createReceiptUi({ elements, findBest, optimizationStrategies, to
       elements.optimizationStrategy.addEventListener('change', synchronizeStrategy);
       window.addEventListener('pageshow', synchronizeStrategy);
       elements.optimizationSearch.addEventListener('input', () => { clearTimeout(searchDebounce); searchDebounce = setTimeout(applyToolbarChange, 120); });
-      [elements.optimizationStoreFilter, elements.optimizationStartDate, elements.optimizationEndDate, elements.optimizationMinAmount, elements.optimizationMaxAmount, elements.optimizationSort].forEach(field => field.addEventListener('change', applyToolbarChange));
+      [elements.optimizationSource, elements.optimizationSender, elements.optimizationStoreFilter, elements.optimizationStartDate, elements.optimizationEndDate, elements.optimizationMinAmount, elements.optimizationMaxAmount, elements.optimizationSort].forEach(field => field.addEventListener('change', applyToolbarChange));
       [elements.optimizationMinAmount, elements.optimizationMaxAmount].forEach(field => field.addEventListener('input', applyToolbarChange));
       elements.clearOptimizationSearch.addEventListener('click', () => { clearTimeout(searchDebounce); elements.optimizationSearch.value = ''; applyToolbarChange(); elements.optimizationSearch.focus(); });
       elements.clearOptimizationFilters.addEventListener('click', clearFilters);

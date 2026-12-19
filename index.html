@@ -10,6 +10,7 @@
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="auth.css" />
+    <link rel="stylesheet" href="ui/studio.css" />
   </head>
   <body>
     <section class="auth-shell" id="authView" hidden>
@@ -48,6 +49,7 @@
         </form>
         <p id="authMessage" class="auth-message" aria-live="polite"></p>
         <div class="auth-footer"><label class="theme-control" for="authThemePreference"><span class="theme-label">Theme</span><select id="authThemePreference"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><p class="application-version auth-version" id="authVersion"></p></div>
+        <button type="button" class="patchLink" aria-haspopup="dialog">Patch notes</button>
       </div>
     </section>
 
@@ -61,16 +63,28 @@
           <button class="navigation-item" id="receiptsNavigationItem" type="button" aria-current="page">My Receipts</button>
           <button class="navigation-item" id="monthlyFilingNavigationItem" type="button" aria-current="false">Monthly Filing</button>
           <button class="navigation-item" id="quickOptimizerNavigationItem" type="button" aria-current="false">Quick Optimizer</button>
+          <button class="navigation-item" id="transferInbox" type="button" aria-haspopup="dialog">Transfers</button>
         </nav>
         <div class="account" id="accountSlot">
+          <button class="ghost" type="button" id="editProfile">Edit profile</button>
           <span class="user-email" id="userEmail"></span>
           <span class="session-feedback" id="sessionFeedback" role="status"></span>
           <div class="account-controls"><label class="theme-control" for="themePreference"><span class="theme-label">Theme</span><select id="themePreference"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><button class="ghost" id="logout" type="button">Log out</button></div>
+          <button type="button" class="patchLink" aria-haspopup="dialog">Patch notes</button>
           <span class="application-version app-version" id="appVersion"></span>
         </div>
       </aside>
       <div class="application-content">
+        <header class="studioBar">
+          <div class="studioLogo"><i></i><span></span></div>
+          <nav class="studioNav" aria-label="Workspaces"></nav>
+          <span id="mobileGreeting"></span><span class="environment"></span>
+          <button id="modeSwitch" type="button" aria-label="Toggle light and dark mode"></button>
+          <button id="bell" type="button" aria-label="Review transfers" aria-haspopup="dialog"><b hidden></b></button>
+          <details class="accountMenu"><summary><span class="identity"><b id="greeting"></b><small id="accountEmail"></small></span></summary></details>
+        </header>
 
+      <div role="status" aria-live="polite"><button class="transfer-notice" id="transferNotice" type="button" hidden></button></div>
       <div class="receipts-bar" id="receiptsBar">
         <nav class="workspace-switcher" id="receiptWorkspaceSwitcher" aria-label="Receipt workspaces" role="tablist">
           <button class="workspace-tab" id="encodingTab" type="button" role="tab" aria-controls="encodingWorkspace" aria-selected="true">Encoding</button>
@@ -117,6 +131,8 @@
             <details class="more-filters" id="encodingMoreFilters">
               <summary><span id="encodingFilterToggleLabel">Show Filter Options</span><span id="encodingFilterActiveCount" class="encoding-filter-count" hidden></span></summary>
               <div class="filter-fields">
+                <label>Receipt source<select id="encodingSource"><option value="">All receipts</option><option value="own">My receipts</option><option value="received">Transferred to me</option></select></label>
+                <label id="encodingSenderField" hidden>Received from<select id="encodingSender"><option value="">All senders</option></select></label>
                 <label>Store<select id="encodingStoreFilter"><option value="">All stores</option></select></label>
                 <label>Start date<input id="encodingStartDate" type="date" /></label>
                 <label>End date<input id="encodingEndDate" type="date" /></label>
@@ -157,7 +173,10 @@
               </select>
               <p id="optimizationStrategyHelper" class="strategy-helper">Finds the combination nearest to your target.</p>
               <button class="primary" id="calculate" type="button">Find best match</button>
-              <button class="secondary export-selected" id="exportSelected" type="button" disabled>Export Selected (0)</button>
+              <div class="transfer-choices">
+                <button class="secondary export-selected" id="exportSelected" type="button" disabled>Export Selected (0)</button>
+                <button class="secondary" id="transferSelected" type="button" disabled>Transfer</button>
+              </div>
               <div id="calculationProgress" class="calculation-progress" hidden>
                 <p id="calculationProgressText" class="calculation-progress-text" role="status" aria-live="polite"></p>
                 <progress id="calculationProgressBar" max="100" value="0" aria-label="Calculation progress"></progress>
@@ -181,7 +200,7 @@
               <details class="admin"><summary>Calculation details</summary><div id="adminContent" class="admin-content">Run a calculation to view the selection logic.</div></details>
             </aside>
             <section class="panel manual-panel" id="manualPanel" aria-label="Manual selection" hidden>
-              <p class="manual-help">Check the receipts to export, in the order you want them listed (you can rearrange them before exporting). Choose up to 100 saved, Available receipts that are not On Hold.</p>
+              <p class="manual-help">Check the receipts to export or transfer. You can rearrange them before exporting. Choose up to 100 saved, Available receipts that are not On Hold.</p>
               <dl class="manual-summary" id="manualSummary">
                 <div><dt>Selected</dt><dd id="manualSelectedCount">0 of 100</dd></div>
                 <div><dt>Total amount</dt><dd id="manualSelectedTotal">₱0.00</dd></div>
@@ -192,6 +211,7 @@
                 <button class="secondary" id="manualSelectShown" type="button">Select shown</button>
                 <button class="ghost" id="manualClearSelection" type="button" disabled>Clear selection</button>
                 <button class="primary" id="manualExportSelected" type="button" disabled>Export Selected (0)</button>
+                <button class="secondary" id="manualTransferSelected" type="button" disabled>Transfer</button>
                 <button class="secondary export-go-encoding" id="manualGoToEncoding" type="button" hidden>Go to Encoding</button>
               </div>
               <p class="workflow-feedback" id="manualFeedback" role="status" aria-live="polite"></p>
@@ -214,6 +234,8 @@
               <details class="more-filters" id="optimizationMoreFilters">
                 <summary>More filters</summary>
                 <div class="filter-fields">
+                  <label>Receipt source<select id="optimizationSource"><option value="">All receipts</option><option value="own">My receipts</option><option value="received">Transferred to me</option></select></label>
+                  <label id="optimizationSenderField" hidden>Received from<select id="optimizationSender"><option value="">All senders</option></select></label>
                   <label>Store<select id="optimizationStoreFilter"><option value="">All stores</option></select></label>
                   <label>Start date<input id="optimizationStartDate" type="date" /></label>
                   <label>End date<input id="optimizationEndDate" type="date" /></label>
@@ -224,6 +246,7 @@
               <p id="optimizationRangeValidation" class="toolbar-validation" role="alert" hidden></p>
               <p id="optimizationHiddenSelected" class="hidden-selected" aria-live="polite" hidden></p>
             </div>
+            <div class="ledgerHead" aria-hidden="true"><span>Store</span><span>Receipt date</span><span>Invoice no.</span><span>Amount</span><span></span></div>
             <div id="optimizationReceiptList" class="optimization-receipt-list" aria-live="polite"></div>
           </section>
         </div>
@@ -332,12 +355,32 @@
       <article class="optimization-receipt-card">
         <input class="manual-select" type="checkbox" hidden />
         <div class="compact-receipt-details"><strong class="compact-store">Store not set</strong><span class="compact-date">Date not set</span></div>
+        <span class="invoiceCell"></span>
         <strong class="compact-amount">₱0.00</strong>
         <div class="compact-status-slot"><span class="compact-status" hidden>Consumed</span><span class="compact-hold-status" hidden>On Hold</span><span class="selected-badge" hidden>Selected</span></div>
         <button class="ghost compact-edit" type="button">Edit</button><button class="secondary compact-restore" type="button" hidden>Mark Available</button>
       </article>
     </template>
     <template id="monthlyFilingReceiptTemplate"><article class="receipt-card monthly-card"><button class="monthly-summary" type="button" aria-expanded="true"><span class="monthly-summary-id">Receipt 1</span><span class="monthly-summary-store">Store not set</span><strong class="monthly-summary-amount">₱0.00</strong><span class="monthly-summary-date">No date</span><span class="monthly-summary-flags"></span><span class="monthly-summary-chevron" aria-hidden="true"><svg class="chevron-icon" viewBox="0 0 16 16" width="16" height="16" focusable="false" aria-hidden="true"><path d="M3.5 6.25 8 10.75l4.5-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button><div class="receipt-content"><div class="receipt-form-group"><p class="form-group-title"><span class="monthly-receipt-id">Receipt 1</span> <span class="monthly-status" hidden></span> <span class="monthly-unsaved" hidden></span></p><div class="receipt-fields"><label class="wide store-name-field">Store<input class="monthly-store" placeholder="Store name" autocomplete="off" /><div class="store-suggestions monthly-suggestions" hidden></div></label><label class="wide">Address<input class="monthly-address" placeholder="Address" /></label><label>TIN<input class="monthly-tin" placeholder="TIN" /></label><label>VAT status<select class="monthly-vat"><option value="">Not set</option><option value="VAT">VAT</option><option value="Non-VAT">Non-VAT</option></select></label><label>Amount<input class="monthly-amount" inputmode="decimal" placeholder="0.00" /><span class="monthly-amount-error" hidden></span></label><label>Receipt date<input class="monthly-receiptDate" type="date" /></label><label>Invoice number<input class="monthly-invoice" placeholder="Invoice / OR number" /></label><label class="option-field">Expense Account<input class="monthly-expenseAccount" placeholder="Required before export (D / P)" /><ul class="option-suggestions monthly-expenseAccount-options" hidden></ul></label><label class="option-field">Classification of Expense<input class="monthly-classification" placeholder="Required before export" /><ul class="option-suggestions monthly-classification-options" hidden></ul></label></div></div><div class="receipt-form-footer"><button class="delete-receipt monthly-delete" type="button">Delete receipt</button><button class="secondary monthly-return-active" type="button" hidden>Return to Active</button></div></div></article></template>
+    <dialog id="transferDialog" class="transfer-dialog" aria-labelledby="transferTitle">
+      <div class="transfer-line">
+        <h2 id="transferTitle">Transfers</h2>
+        <div class="transfer-actions">
+          <button class="ghost" type="button" id="transferRefresh">Refresh</button>
+          <button class="secondary" type="button" id="transferClose">Close</button>
+        </div>
+      </div>
+      <p id="transferMessage" role="status" aria-live="polite"></p>
+      <form id="transferForm" hidden>
+        <strong id="transferTotal"></strong>
+        <ul class="transfer-items" id="transferList"></ul>
+        <p>The receipts will leave your pool while pending. On acceptance, ownership moves to the recipient. Your transfer history stays read-only.</p>
+        <label>Recipient email<input type="email" id="transferEmail" autocomplete="off" maxlength="254" required /></label>
+        <label>Your password<input type="password" id="transferPassword" autocomplete="current-password" required /></label>
+        <button class="primary" id="transferSend" type="submit">Send transfer</button>
+      </form>
+      <div id="transferHistory"></div>
+    </dialog>
     <section class="edit-modal export-review-modal" id="exportConfirmModal" role="dialog" aria-modal="true" aria-labelledby="exportConfirmTitle" aria-describedby="exportConfirmMessage" hidden>
       <div class="modal-backdrop" id="exportConfirmBackdrop"></div>
       <div class="modal-card export-confirm-card export-review-card">
@@ -385,5 +428,10 @@
     <script src="vendor/supabase/supabase-js-2.118.0.umd.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" integrity="sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F" crossorigin="anonymous"></script>
     <script type="module" src="app.js"></script>
+    <dialog id="patchNotes" aria-labelledby="patchTitle">
+      <form method="dialog"><h2 id="patchTitle">Patch notes</h2><button class="ghost" autofocus>Close</button></form>
+      <p>Philippine dates show the final UAT build and production release.</p>
+      <section aria-label="Release history"></section>
+    </dialog>
   </body>
 </html>
