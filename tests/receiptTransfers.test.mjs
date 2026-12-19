@@ -134,3 +134,35 @@ test('Incoming notice, confirmed acceptance, badge and logout cleanup', async t 
   assert.equal(e.transferDialog.open, false);
   assert.equal(e.transferHistory.children.length, 0);
 });
+
+test('Source and sender filters group accepted batches, combine with search and clear independently', async t => {
+  const transferService = { list: async () => ['new', 'other', 'old'].map(id => ({
+    id, incoming: true, state: 'accepted', peerName: 'Alex', peer: (id === 'other' ? 'b' : 'a') + '@example.invalid'
+  })) };
+  const loaded = [a, ...['old','new','other'].map(id => ({ ...a, dbId: id, store: id, receivedTransferId: id }))];
+  const f = await receiptFixture({ transferService, loaded });
+  t.after(() => f.ui.clearForLogout());
+  await settle();
+  const e = f.elements;
+  const change = async (field, value) => { field.value = value; await field.emit('change'); };
+  const shown = () => f.rows().filter(row => !row.hidden).map(row => row.dataset.receiptDbId);
+  await change(e.encodingSource, 'own');
+  assert.deepEqual(shown(), ['a']);
+  await change(e.encodingSource, 'received');
+  assert.equal(e.encodingSenderField.hidden, false);
+  assert.equal(shown().length, 3);
+  assert.match(e.encodingSender.children[1].label, /a@example.invalid .*2/);
+  await change(e.encodingSender, 'old');
+  assert.deepEqual(shown(), ['old','new']);
+  await change(e.optimizationSource, 'received');
+  await change(e.optimizationSender, 'other');
+  assert.equal(e.optimizationList.children.length, 1);
+  await change(e.encodingStoreFilter, 'new');
+  assert.deepEqual(shown(), ['new']);
+  await f.click(e.clearEncodingFilters);
+  assert.equal(shown().length, 4);
+  assert.equal(e.encodingSenderField.hidden, true);
+  assert.equal(e.optimizationSender.value, 'other');
+  await f.click(e.clearOptimizationFilters);
+  assert.equal(e.optimizationSender.value, '');
+});
