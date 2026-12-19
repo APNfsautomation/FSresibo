@@ -129,6 +129,8 @@
             <details class="more-filters" id="encodingMoreFilters">
               <summary><span id="encodingFilterToggleLabel">Show Filter Options</span><span id="encodingFilterActiveCount" class="encoding-filter-count" hidden></span></summary>
               <div class="filter-fields">
+                <label>Receipt source<select id="encodingSource"><option value="">All receipts</option><option value="own">My receipts</option><option value="received">Transferred to me</option></select></label>
+                <label id="encodingSenderField" hidden>Received from<select id="encodingSender"><option value="">All senders</option></select></label>
                 <label>Store<select id="encodingStoreFilter"><option value="">All stores</option></select></label>
                 <label>Start date<input id="encodingStartDate" type="date" /></label>
                 <label>End date<input id="encodingEndDate" type="date" /></label>
@@ -230,6 +232,8 @@
               <details class="more-filters" id="optimizationMoreFilters">
                 <summary>More filters</summary>
                 <div class="filter-fields">
+                  <label>Receipt source<select id="optimizationSource"><option value="">All receipts</option><option value="own">My receipts</option><option value="received">Transferred to me</option></select></label>
+                  <label id="optimizationSenderField" hidden>Received from<select id="optimizationSender"><option value="">All senders</option></select></label>
                   <label>Store<select id="optimizationStoreFilter"><option value="">All stores</option></select></label>
                   <label>Start date<input id="optimizationStartDate" type="date" /></label>
                   <label>End date<input id="optimizationEndDate" type="date" /></label>

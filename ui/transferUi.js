@@ -11,7 +11,7 @@ const node = (tag, text, className) => {
   return element;
 };
 
-export function createTransferUi({ dialog, center, selection, reconcile, service = createTransferService() }) {
+export function createTransferUi({ dialog, center, selection, reconcile, onHistory, service = createTransferService() }) {
   const byId = id => document.getElementById(id);
   const inbox = byId('transferInbox'), notice = byId('transferNotice'), title = byId('transferTitle');
   const form = byId('transferForm'), password = byId('transferPassword'), email = byId('transferEmail');
@@ -103,6 +103,7 @@ export function createTransferUi({ dialog, center, selection, reconcile, service
       const from = pending.length === 1 && pending[0].peerName ? ' from ' + pending[0].peerName : '';
       notice.textContent = count ? label(count) + from + ' waiting for you · Review transfers' : '';
       batches = next;
+      onHistory?.(next);
       if (dialog.open && !draft && (hasChanges || force)) renderHistory();
       // Only reconcile batches that actually changed. Never reload the workspace or discard drafts.
       if (hasChanges) {
@@ -205,6 +206,7 @@ export function createTransferUi({ dialog, center, selection, reconcile, service
     clearInterval(timer);
     user = previous = undefined;
     batches = [];
+    onHistory?.(null);
     center?.reset();
     lock(false);
     if (dialog.open) dialog.close();

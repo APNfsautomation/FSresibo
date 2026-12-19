@@ -54,9 +54,9 @@ export function createOptimizationStrategyState({ select, helper, optimizationSt
   };
   return { getActiveStrategy, setActiveStrategy, restoreActiveStrategy };
 }
-export const defaultOptimizationToolbarState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', sort: 'default', status: 'available' });
+export const defaultOptimizationToolbarState = () => ({ source: '', sender: '', search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', sort: 'default', status: 'available' });
 // Encoding filters are display-only and account-session-local. The receipt status and amount compartment are existing, separate controls.
-export const defaultEncodingFilterState = () => ({ search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
+export const defaultEncodingFilterState = () => ({ source: '', sender: '', search: '', store: '', startDate: '', endDate: '', minAmount: '', maxAmount: '', expenseAccount: '', classification: '', hold: '' });
 export const encodingFilterCount = state => Object.keys(defaultEncodingFilterState()).filter(key => String(state?.[key] ?? '').trim()).length;
 export const normalizeOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 export const readableOptimizationText = value => String(value || '').trim().replace(/\s+/g, ' ');
@@ -190,6 +190,9 @@ export function buildOptimizationView(entries, state) {
   const query = normalizeOptimizationText(state.search);
   const visible = entries.filter(entry => {
     const { receipt } = entry;
+    if (state.source === 'own' && receipt.receivedTransferId) return false;
+    if (state.source === 'received' && (!receipt.receivedTransferId ||
+        (state.sender && state.sender !== entry.sender))) return false;
     const matchesStatus = status === 'all' || normalizeReceiptStatus(receipt.status) === status;
     const matchesSearch = !query || [receipt.store, receipt.invoice, receipt.tin, receipt.address, entry.receiptId, `Receipt ${entry.receiptId}`].some(value => normalizeOptimizationText(value).includes(query));
     if (!matchesStatus || !matchesSearch || (state.store && normalizeOptimizationText(receipt.store) !== state.store)) return false;
@@ -434,7 +437,57 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
   const strategyStorageKey = () => currentUser?.id ? `fsresibo-optimization-strategy-${currentUser.id}` : null;
   const { getActiveStrategy, setActiveStrategy, restoreActiveStrategy } = createOptimizationStrategyState({ select: elements.optimizationStrategy, helper: elements.optimizationStrategyHelper, optimizationStrategies, storage: sessionStorage, storageKey: strategyStorageKey });
   const hasActiveToolbarState = state => Object.entries(defaultOptimizationToolbarState()).some(([key, value]) => state[key] !== value);
+  // Group accepted batches by sender email. Only opaque batch IDs enter toolbar storage.
+  let senders = new Map();
+  let historyReady = false;
+  const onHistory = batches => {
+    if (!batches) {
+      senders.clear();
+      historyReady = false;
+      return;
+    }
+    const next = new Map(), groups = new Map();
+    for (const batch of batches) {
+      if (!batch.incoming || batch.state !== 'accepted' || !batch.peer) continue;
+      const email = batch.peer.toLowerCase();
+      // The transfer list is newest first. Retain the oldest batch key across new transfers.
+      if (!groups.has(email)) groups.set(email, { label: batch.peerName ? batch.peerName + ' · ' + batch.peer : batch.peer });
+      const group = groups.get(email);
+      group.key = batch.id;
+      next.set(batch.id, group);
+    }
+    if (historyReady && next.size === senders.size && [...next].every(([id, g]) =>
+      senders.get(id)?.label === g.label && senders.get(id)?.key === g.key)) return;
+    historyReady = true;
+    senders = next;
+    if (encodingFilterState.source === 'received') refreshEncodingCards();
+    if (toolbarState.source === 'received') refreshOptimizationCards();
+  };
+  const readSource = mode => {
+    const source = elements[mode + 'Source'].value || '';
+    return { source, sender: source === 'received' ? elements[mode + 'Sender'].value || '' : '' };
+  };
+  const showSource = (mode, state, entries) => {
+    const select = elements[mode + 'Sender'];
+    elements[mode + 'Source'].value = state.source;
+    elements[mode + 'SenderField'].hidden = state.source !== 'received';
+    const counts = new Map();
+    if (state.source === 'received') {
+      for (const entry of entries) {
+        if (!entry.sender || (toolbarState.status !== 'all' && entry.receipt.status !== toolbarState.status)) continue;
+        counts.set(entry.sender, (counts.get(entry.sender) || 0) + 1);
+      }
+      if (state.sender && !counts.has(state.sender)) counts.set(state.sender, 0);
+    }
+    const options = [...counts].map(([key, count]) =>
+      new Option((senders.get(key)?.label || 'Sender unavailable') + ' (' + count + ')', key));
+    options.sort((a,b) => a.label.localeCompare(b.label));
+    select.replaceChildren(new Option('All senders', ''), ...options);
+    select.value = state.sender;
+    select.disabled = !options.length;
+  };
   const readToolbarState = () => ({
+    ...readSource('optimization'),
     search: elements.optimizationSearch.value,
     store: elements.optimizationStoreFilter.value,
     startDate: elements.optimizationStartDate.value,
@@ -454,6 +507,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
     elements.receiptStatusFilter.value = toolbarState.status;
   };
   const readEncodingFilterState = () => ({
+    ...readSource('encoding'),
     search: elements.encodingSearch.value,
     store: elements.encodingStoreFilter.value,
     startDate: elements.encodingStartDate.value,
@@ -692,6 +746,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
   const refreshEncodingCards = () => {
     // Search/filter never changes DOM row order, receipt numbers, saved values, export selection or the optimizer's candidate pool.
     const entries = optimizationEntries();
+    showSource('encoding', encodingFilterState, entries);
     updateEncodingStoreOptions(entries);
     const { visible, validation } = buildOptimizationView(entries, { ...encodingFilterState, status: toolbarState.status, sort: 'default' });
     const matchedRows = new Set(visible.map(entry => entry.row));
@@ -806,7 +861,8 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
   };
   const optimizationEntries = () => [...elements.list.children].map((row, index) => {
     const receipt = { ...rowValues(row), status: receiptStatus(row), isOnHold: receiptOnHold(row) };
-    return { row, index, receipt, receiptId: row.dataset.receiptId || String(index + 1), date: calendarReceiptDate(receipt.receiptDate), amount: toCents(receipt.amount) };
+    receipt.receivedTransferId = row.dataset.receivedTransferId;
+    return { row, index, receipt, sender: senders.get(receipt.receivedTransferId)?.key, receiptId: row.dataset.receiptId || String(index + 1), date: calendarReceiptDate(receipt.receiptDate), amount: toCents(receipt.amount) };
   });
   const updateEncodingStoreOptions = entries => {
     const selected = encodingFilterState.store;
@@ -918,6 +974,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
       setManualFeedback(`${pruned.removed.length} selected receipt${pruned.removed.length === 1 ? ' is' : 's are'} no longer selectable (Consumed, On Hold or missing) and ${pruned.removed.length === 1 ? 'was' : 'were'} removed from the selection.`, 'warning');
     }
     const entries = optimizationEntries();
+    showSource('optimization', toolbarState, entries);
     updateStoreOptions(entries);
     syncToolbarControls();
     const { visible, validation } = buildOptimizationView(entries, toolbarState);
@@ -1918,7 +1975,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
     return true;
   };
   const transfers = elements.transferDialog?.showModal ? createTransferUi({
-    dialog: elements.transferDialog, center: studio?.center, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
+    dialog: elements.transferDialog, onHistory, center: studio?.center, service: transferService, selection: transferSelection, reconcile: reconcileTransfers
   }) : null;
   const openExportConfirmation = async () => {
     if (exportPending || exportReviewPending) return;
@@ -2241,7 +2298,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
         const generation = sessionGeneration;
         encodingSearchDebounce = setTimeout(() => { if (generation === sessionGeneration) applyEncodingFilterChange(); }, 120);
       });
-      [elements.encodingStoreFilter, elements.encodingStartDate, elements.encodingEndDate, elements.encodingMinAmount, elements.encodingMaxAmount, elements.encodingExpenseAccountFilter, elements.encodingClassificationFilter, elements.encodingHoldFilter].forEach(field => field.addEventListener('change', applyEncodingFilterChange));
+      [elements.encodingSource, elements.encodingSender, elements.encodingStoreFilter, elements.encodingStartDate, elements.encodingEndDate, elements.encodingMinAmount, elements.encodingMaxAmount, elements.encodingExpenseAccountFilter, elements.encodingClassificationFilter, elements.encodingHoldFilter].forEach(field => field.addEventListener('change', applyEncodingFilterChange));
       [elements.encodingMinAmount, elements.encodingMaxAmount].forEach(field => field.addEventListener('input', applyEncodingFilterChange));
       elements.clearEncodingSearch.addEventListener('click', () => { clearTimeout(encodingSearchDebounce); elements.encodingSearch.value = ''; applyEncodingFilterChange(); elements.encodingSearch.focus(); });
       elements.clearEncodingFilters.addEventListener('click', clearEncodingFilters);
@@ -2279,7 +2336,7 @@ export function createReceiptUi({ studio, elements, findBest, optimizationStrate
       elements.optimizationStrategy.addEventListener('change', synchronizeStrategy);
       window.addEventListener('pageshow', synchronizeStrategy);
       elements.optimizationSearch.addEventListener('input', () => { clearTimeout(searchDebounce); searchDebounce = setTimeout(applyToolbarChange, 120); });
-      [elements.optimizationStoreFilter, elements.optimizationStartDate, elements.optimizationEndDate, elements.optimizationMinAmount, elements.optimizationMaxAmount, elements.optimizationSort].forEach(field => field.addEventListener('change', applyToolbarChange));
+      [elements.optimizationSource, elements.optimizationSender, elements.optimizationStoreFilter, elements.optimizationStartDate, elements.optimizationEndDate, elements.optimizationMinAmount, elements.optimizationMaxAmount, elements.optimizationSort].forEach(field => field.addEventListener('change', applyToolbarChange));
       [elements.optimizationMinAmount, elements.optimizationMaxAmount].forEach(field => field.addEventListener('input', applyToolbarChange));
       elements.clearOptimizationSearch.addEventListener('click', () => { clearTimeout(searchDebounce); elements.optimizationSearch.value = ''; applyToolbarChange(); elements.optimizationSearch.focus(); });
       elements.clearOptimizationFilters.addEventListener('click', clearFilters);

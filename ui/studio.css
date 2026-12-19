@@ -731,3 +731,9 @@ html.studio body { font:400 1rem/1.5 var(--font) }
  .studio .studioBar .studioLogo {display:none}
  .studio #mobileGreeting {display:block;min-width:0;flex:1;font-weight:650}
 }
+.studio .filter-fields :is(#encodingSenderField, #optimizationSenderField),
+.studio .filter-fields :is(#encodingSender, #optimizationSender) {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
